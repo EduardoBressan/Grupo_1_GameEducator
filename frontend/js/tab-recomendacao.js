@@ -51,7 +51,7 @@ AF.registrarAba({
                     <select v-model="alunoId"><option v-for="a in alunos" :key="a.id" :value="a.id">{{ a.nome }}</option></select>
                 </label>
                 <label>Objetivo de aprendizado <input type="text" maxlength="300" v-model="objetivo"></label>
-                <button @click="pedir" :disabled="carregando || !alunoId">{{ carregando ? 'Consultando...' : 'Recomendar' }}</button>
+                <button class="botao" @click="pedir" :disabled="carregando || !alunoId">{{ carregando ? 'Consultando...' : 'Recomendar' }}</button>
             </div>
             <div v-if="resposta" class="resultado">
                 <p v-if="aviso" class="erro">{{ aviso }}</p>
