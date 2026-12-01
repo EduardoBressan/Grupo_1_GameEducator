@@ -11,6 +11,549 @@ Projeto da AC1 de DevOps e QA. Aplicação Spring Boot para gestão de alunos, c
 | João | joaoguifl350@gmail.com |
 | Felipe Rondello A. Lopes | ferondellodev@gmail.com |
 
+---
+
+# Avaliação Final (AF) — DevOps e QA
+
+> Esta seção é a entrega da **AF**. O conteúdo da AC1 (TDD/BDD) e do exercício B1 (Architecture Lab) continua mais abaixo, sem alterações.
+
+## Como rodar (um comando)
+
+```powershell
+copy .env.example .env     # Linux/macOS: cp .env.example .env
+docker compose up --build
+```
+
+| O que | Onde |
+|---|---|
+| Front-end (todas as telas) | http://localhost:3000 |
+| API + Swagger (pelo Gateway) | http://localhost:8080/swagger-ui.html |
+| Painel das filas (RabbitMQ) | http://localhost:15672 — `guest` / `guest` |
+
+Usuários de exemplo (criados automaticamente):
+
+| E-mail | Senha | Papel |
+|---|---|---|
+| `admin@empresa.com` | `admin123` | ADMIN |
+| `ana@empresa.com` | `ana123` | COLABORADOR (tem histórico) |
+| `bruno@empresa.com` | `bruno123` | COLABORADOR |
+| `carla@empresa.com` | `carla123` | COLABORADOR |
+
+**Sem chave de API o sistema sobe e funciona por completo**, em modo `stub`: o fluxo de RAG e de agentes é o mesmo, com texto determinístico em vez de LLM. Para usar LLM de verdade, preencha `OPENAI_API_KEY` e troque `LLM_MODE=openai` no `.env` e rode `docker compose up -d --force-recreate agent-service`. O `.env` **não é versionado** (está no `.gitignore`).
+
+## Problema
+
+A empresa precisa capacitar colaboradores em escala. Hoje o RH não sabe em que nível cada pessoa está, monta trilhas no "achismo", e cada pedido de orientação depende de alguém do RH responder. A AF estende o GameEducator com: classificação de nível por aprendizado de máquina, recomendação de trilha fundamentada nos documentos oficiais da empresa (RAG) e um assistente que executa ações **somente** com autorização explícita de quem pediu.
+
+### Requisitos funcionais
+
+| ID | Requisito | Onde ficou |
+|---|---|---|
+| RF01 | Cadastro de colaboradores e cursos | Core (vem da AC1), agora protegido por login e papéis |
+| RF02 | Classificar o nível de competência do colaborador por ML | `ia-service` (scikit-learn) + módulo `competencias` no Core |
+| RF03 | Recomendar trilha com base nos documentos institucionais (RAG) | `ia-service` (busca) + `agent-service` (geração com Spring AI) |
+| RF04 | Assistente com agentes que agem **com autorização do usuário** | `agent-service`, módulo `agente` |
+| RF05 | Acompanhar os pedidos de treinamento do modelo | Core, módulo `treinamento` + `ml-worker` |
+
+### Requisitos não funcionais
+
+| ID | Requisito | Como foi atendido | Como provar |
+|---|---|---|---|
+| RNF01 | 300 usuários simultâneos com p95 ≤ 2 s | timeout de 1,5 s na chamada ao ML, inferência em memória, 2 workers no `ia-service`, resposta degradada em vez de espera | `docker compose --profile loadtest run --rm k6` |
+| RNF02 | Aceitar pedidos de treinamento mesmo com o ML fora do ar | grava antes de publicar, fila durável, reenvio automático, DLQ | `scripts/teste-rnf02.ps1` |
+| RNF03 | Proteção de dados e controle de acesso dos agentes | JWT no Gateway e nos serviços, regra de dono, proposta + autorização, auditoria mascarada | `scripts/teste-rnf03.ps1` |
+| RNF04 | Componentes de IA evoluem de forma independente | serviços separados, portas e adapters trocáveis, Core sem nenhuma dependência de IA | `scripts/teste-rnf04.ps1` |
+| RNF05 | Custo baixo de operação | modo `stub` sem LLM, `max-tokens` limitado, cache de 5 min, ML local (TF-IDF e regressão logística), limite de memória por container | `docker stats` + `.env` |
+
+### Divisão por integrante (2 requisitos cada)
+
+| Integrante | Requisitos | Branch |
+|---|---|---|
+| **Luiza Bottesi** *(tech lead)* | Fundação (compose, Gateway, login/JWT, front, esqueletos) + **RF05 e RNF02** | `feature/af-fundacao`, `feature/af-b-treinamento-async` |
+| **Eduardo Bressan Paixão** | **RF02 e RNF01** | `feature/af-a-ml-classificacao` |
+| **Felipe Rondello A. Lopes** | **RF03 e RNF04** | `feature/af-c-rag-evolucao` |
+| **João Guilherme Borges** | **RF04 e RNF03** | `feature/af-d-agente-seguranca` |
+
+> RF01 vem da AC1 (não é inédito) e RNF05 é transversal: os dois foram tratados como requisitos de todo o grupo, por isso cada integrante assina 2 requisitos inéditos.
+
+## C4
+
+Os quatro diagramas também estão em [`docs/arquitetura/af/`](docs/arquitetura/af/) como arquivos `.mmd`.
+
+### Nível 1 — Contexto
+
+```mermaid
+flowchart TB
+    colaborador(["Colaborador<br/><i>pessoa</i><br/>faz cursos e pede recomendacoes"])
+    admin(["Administrador de RH<br/><i>pessoa</i><br/>gerencia cursos, conclui matriculas<br/>e dispara o treinamento do modelo"])
+
+    subgraph plataforma["GameEducator - plataforma de educacao continuada corporativa"]
+        sistema["GameEducator<br/><i>sistema de software</i><br/>cadastro, gamificacao, classificacao de<br/>competencia por ML, recomendacao com RAG<br/>e assistente com agentes"]
+    end
+
+    llm["Provedor de LLM<br/><i>sistema externo</i><br/>gera texto para recomendacoes<br/>e conversas do assistente"]
+
+    colaborador -->|"usa pelo navegador (HTTPS)"| sistema
+    admin -->|"usa pelo navegador (HTTPS)"| sistema
+    sistema -->|"envia prompt e recebe texto<br/>(HTTPS, opcional: so com LLM_MODE=openai)"| llm
+
+    classDef pessoa fill:#0d9488,stroke:#0f766e,color:#fff
+    classDef interno fill:#2563eb,stroke:#1e40af,color:#fff
+    classDef externo fill:#64748b,stroke:#475569,color:#fff
+    class colaborador,admin pessoa
+    class sistema interno
+    class llm externo
+```
+
+### Nível 2 — Container
+
+```mermaid
+flowchart TB
+    colaborador(["Colaborador / Administrador<br/><i>pessoa</i>"])
+
+    subgraph sistema["GameEducator (docker compose)"]
+        front["Front-end<br/><i>container: nginx + Vue 3</i><br/>telas de cadastro, classificacao,<br/>treinamento, recomendacao e assistente<br/>porta 3000"]
+        gateway["API Gateway<br/><i>container: Spring Cloud Gateway</i><br/>unica entrada, valida JWT,<br/>roteia e propaga correlation-id<br/>porta 8080"]
+        core["Core<br/><i>container: Spring Boot 3.5 / Java 21</i><br/>monolito modular hexagonal:<br/>cadastro, conquistas, acesso,<br/>competencias, treinamento<br/>porta 8081"]
+        agente["agent-service<br/><i>container: Spring Boot + Spring AI</i><br/>IA generativa: recomendacao com RAG<br/>e agentes com aprovacao<br/>porta 8083"]
+        ia["ia-service<br/><i>container: Python + FastAPI</i><br/>classificacao por ML (scikit-learn)<br/>e busca nos documentos (RAG)<br/>porta 8000"]
+        worker["ml-worker<br/><i>container: Python + pika</i><br/>treina o modelo fora da requisicao<br/>(mesma imagem do ia-service)"]
+        fila[("RabbitMQ<br/><i>container: broker 3.13</i><br/>ml.training.requests + DLQ<br/>ml.training.results")]
+        banco[("PostgreSQL 16<br/><i>container: banco</i><br/>alunos, cursos, matriculas,<br/>usuarios, solicitacoes de treinamento")]
+        modelos[("Volume ml_models<br/><i>armazenamento</i><br/>modelo treinado (.joblib)")]
+    end
+
+    llm["Provedor de LLM<br/><i>sistema externo</i>"]
+
+    colaborador -->|"HTTPS"| front
+    front -->|"JSON/HTTP (proxy nginx)"| gateway
+    gateway -->|"JSON/HTTP<br/>/api/**"| core
+    gateway -->|"JSON/HTTP<br/>/api/v1/recomendacoes, /api/v1/agente"| agente
+    core -->|"JPA/JDBC"| banco
+    core -->|"JSON/HTTP, timeout 1,5 s<br/>POST /classificar"| ia
+    core -->|"AMQP: publica pedido<br/>consome resultado"| fila
+    worker -->|"AMQP: consome pedido<br/>publica resultado"| fila
+    worker -->|"grava o modelo"| modelos
+    ia -->|"le o modelo"| modelos
+    agente -->|"JSON/HTTP<br/>GET /rag/search"| ia
+    agente -->|"JSON/HTTP com o token do usuario<br/>consulta e executa acoes aprovadas"| core
+    agente -->|"HTTPS (so com LLM_MODE=openai)"| llm
+
+    classDef pessoa fill:#0d9488,stroke:#0f766e,color:#fff
+    classDef cont fill:#2563eb,stroke:#1e40af,color:#fff
+    classDef infra fill:#7c3aed,stroke:#5b21b6,color:#fff
+    classDef externo fill:#64748b,stroke:#475569,color:#fff
+    class colaborador pessoa
+    class front,gateway,core,agente,ia,worker cont
+    class fila,banco,modelos infra
+    class llm externo
+```
+
+### Nível 3 — Componentes do Core
+
+```mermaid
+flowchart TB
+    gateway["API Gateway<br/><i>container</i>"]
+
+    subgraph core["Core - Spring Boot (porta 8081)"]
+        subgraph web["Camada web (adapters de entrada)"]
+            ctrlCadastro["AlunoRestController<br/>CursoRestController<br/>MatriculaRestController<br/><i>RF01</i>"]
+            ctrlAuth["AuthRestController + JwtFiltro<br/><i>RNF03</i>"]
+            ctrlComp["CompetenciaRestController<br/><i>RF02</i>"]
+            ctrlTrein["TreinamentoRestController<br/><i>RF05</i>"]
+        end
+
+        subgraph modAcesso["Modulo acesso (hexagonal)"]
+            acessoApi["AcessoApi (porta de entrada)<br/>AcessoService (interno)"]
+            acessoPortas["Portas de saida:<br/>ProvedorDeUsuarios, EmissorDeToken,<br/>CodificadorDeSenha"]
+        end
+
+        subgraph modComp["Modulo competencias (hexagonal)"]
+            compApi["CompetenciasApi (porta de entrada)<br/>CompetenciasService (interno)"]
+            compPortas["Portas de saida:<br/>ClassificadorDeCompetencia, LeitorDePerfil"]
+        end
+
+        subgraph modTrein["Modulo treinamento (hexagonal)"]
+            treinApi["TreinamentoApi (porta de entrada)<br/>TreinamentoService (interno)"]
+            treinPortas["Portas de saida:<br/>PublicadorDePedidos, RepositorioDeSolicitacoes"]
+        end
+
+        subgraph modConq["Modulos da AC1/B1"]
+            conquistas["ConquistasApi + ConquistasService<br/>RecomendacoesApi (regras)<br/>domain (TDD): PlataformaEnsino, Aluno, Matricula"]
+        end
+
+        subgraph adapters["Adapters de saida"]
+            jpa["Spring Data JPA<br/>(usuarios, alunos, cursos,<br/>matriculas, solicitacoes)"]
+            http["RestClient<br/>(ia-service)"]
+            amqp["RabbitTemplate + @RabbitListener<br/>(filas de treinamento)"]
+        end
+    end
+
+    banco[("PostgreSQL")]
+    ia["ia-service"]
+    fila[("RabbitMQ")]
+
+    gateway --> ctrlCadastro & ctrlAuth & ctrlComp & ctrlTrein
+    ctrlAuth --> acessoApi
+    ctrlComp --> compApi
+    ctrlTrein --> treinApi
+    ctrlCadastro --> conquistas
+    acessoApi --- acessoPortas
+    compApi --- compPortas
+    treinApi --- treinPortas
+    acessoPortas --> jpa
+    compPortas --> jpa
+    compPortas --> http
+    treinPortas --> jpa
+    treinPortas --> amqp
+    conquistas --> jpa
+    jpa --> banco
+    http -->|"POST /classificar"| ia
+    amqp <-->|"AMQP"| fila
+
+    classDef cont fill:#2563eb,stroke:#1e40af,color:#fff
+    classDef comp fill:#e9f0fe,stroke:#2563eb,color:#0b1220
+    classDef infra fill:#7c3aed,stroke:#5b21b6,color:#fff
+    class gateway,ia cont
+    class banco,fila infra
+    class ctrlCadastro,ctrlAuth,ctrlComp,ctrlTrein,acessoApi,acessoPortas,compApi,compPortas,treinApi,treinPortas,conquistas,jpa,http,amqp comp
+```
+
+### Nível 3 — Componentes dos serviços de IA
+
+```mermaid
+flowchart TB
+    gateway["API Gateway"]
+    core["Core"]
+
+    subgraph agent["agent-service - Spring Boot + Spring AI (porta 8083)"]
+        seg["JwtFiltro + JwtVerificador<br/><i>RNF03</i>"]
+        subgraph modRec["Modulo recomendacao (hexagonal)"]
+            recApi["RecomendacaoApi / RecomendacaoService<br/>PromptRecomendacao, CacheDeRecomendacoes"]
+            recPortas["Portas: DocumentSearchPort,<br/>AiGenerationPort, PerfilPort"]
+            recAdapt["Adapters: DocumentSearchHttp,<br/>GeracaoStub | GeracaoSpringAi, PerfilCoreHttp"]
+        end
+        subgraph modAg["Modulo agente (hexagonal)"]
+            agApi["AgenteApi / AgenteService<br/>PropostaDeAcao, Mascara, PromptAgente"]
+            agPortas["Portas: Ferramentas, PlanejadorPort,<br/>ConsultasNoCorePort, AcoesNoCorePort,<br/>RepositorioDePropostas, AuditoriaPort"]
+            agAdapt["Adapters: FerramentasSpringAi (@Tool),<br/>PlanejadorDeterministico | PlanejadorSpringAi,<br/>CoreHttp, repositorio e auditoria em memoria"]
+        end
+    end
+
+    subgraph iasvc["ia-service - FastAPI (porta 8000)"]
+        rotaClass["/classificar e /modelo<br/>classificacao/{router, modelo, treino, dataset}<br/><i>RF02</i>"]
+        rotaRag["/rag/search e /rag/documentos<br/>rag/corpus (TF-IDF)<br/><i>RF03</i>"]
+        rotaRec["/recomendacoes/{id}<br/>regras (Desafio 3 do B1)"]
+        docs[("data/docs/*.md<br/>documentos institucionais")]
+        modelo[("volume ml_models<br/>competencia.joblib")]
+    end
+
+    worker["ml-worker<br/>app/worker.py<br/><i>RF05/RNF02</i>"]
+    fila[("RabbitMQ")]
+    llm["Provedor de LLM"]
+
+    gateway --> seg --> recApi & agApi
+    recApi --- recPortas --- recAdapt
+    agApi --- agPortas --- agAdapt
+    recAdapt -->|"GET /rag/search"| rotaRag
+    recAdapt -->|"GET /api/matriculas/aluno/{id}<br/>com o token do usuario"| core
+    recAdapt -.->|"so com LLM_MODE=openai"| llm
+    agAdapt -->|"consulta e executa acoes aprovadas<br/>com o token do usuario"| core
+    agAdapt -.->|"tool calling, so com LLM_MODE=openai"| llm
+    core -->|"POST /classificar"| rotaClass
+    rotaRag --> docs
+    rotaClass --> modelo
+    worker --> modelo
+    worker <-->|"AMQP"| fila
+
+    classDef cont fill:#2563eb,stroke:#1e40af,color:#fff
+    classDef comp fill:#e3f5f2,stroke:#0d9488,color:#0b1220
+    classDef infra fill:#7c3aed,stroke:#5b21b6,color:#fff
+    classDef externo fill:#64748b,stroke:#475569,color:#fff
+    class gateway,core,worker cont
+    class fila,docs,modelo infra
+    class llm externo
+    class seg,recApi,recPortas,recAdapt,agApi,agPortas,agAdapt,rotaClass,rotaRag,rotaRec comp
+```
+
+### Nível 4 — Implantação
+
+```mermaid
+flowchart TB
+    navegador["Navegador do usuario<br/><i>dispositivo</i>"]
+
+    subgraph maquina["Maquina do avaliador - Docker Engine"]
+        subgraph rede["Rede app_net (bridge)"]
+            cFront["gameeducator-frontend<br/>nginx:1.27-alpine<br/>publica 3000 -> 80<br/>limite 64 MB"]
+            cGw["gameeducator-gateway<br/>JRE 21 (Spring Cloud Gateway)<br/>publica 8080<br/>limite 384 MB"]
+            cCore["gameeducator-core<br/>JRE 21 (Spring Boot)<br/>interno 8081<br/>limite 640 MB"]
+            cAgent["gameeducator-agent<br/>JRE 21 (Spring AI)<br/>interno 8083<br/>limite 512 MB"]
+            cIa["gameeducator-ia<br/>python:3.12-slim (uvicorn, 2 workers)<br/>interno 8000<br/>limite 512 MB"]
+            cWorker["gameeducator-ml-worker<br/>mesma imagem do ia-service<br/>comando: python -m app.worker<br/>limite 384 MB"]
+            cRabbit["gameeducator-rabbitmq<br/>rabbitmq:3.13-management<br/>publica 15672 (painel)<br/>limite 384 MB"]
+            cPg["gameeducator-postgres<br/>postgres:16<br/>interno 5432<br/>limite 384 MB"]
+            vPg[("volume postgres_data")]
+            vMl[("volume ml_models")]
+        end
+        env["arquivo .env (nao versionado)<br/>LLM_MODE, OPENAI_API_KEY,<br/>JWT_SECRET, LLM_MAX_TOKENS"]
+        perfis["perfis opcionais:<br/>--profile tools -> pgadmin (5050)<br/>--profile loadtest -> k6 (RNF01)"]
+    end
+
+    llm["API do provedor de LLM<br/><i>internet</i>"]
+
+    navegador -->|"http://localhost:3000"| cFront
+    navegador -->|"http://localhost:8080 (API e Swagger)"| cGw
+    navegador -->|"http://localhost:15672 (painel das filas)"| cRabbit
+    cFront --> cGw
+    cGw --> cCore & cAgent
+    cCore --> cPg & cIa & cRabbit
+    cAgent --> cIa & cCore
+    cWorker --> cRabbit
+    cPg --- vPg
+    cIa --- vMl
+    cWorker --- vMl
+    env -.->|"variaveis de ambiente"| cAgent
+    env -.-> cGw
+    env -.-> cCore
+    cAgent -.->|"HTTPS, so com LLM_MODE=openai"| llm
+
+    classDef disp fill:#0d9488,stroke:#0f766e,color:#fff
+    classDef cont fill:#2563eb,stroke:#1e40af,color:#fff
+    classDef infra fill:#7c3aed,stroke:#5b21b6,color:#fff
+    classDef externo fill:#64748b,stroke:#475569,color:#fff
+    classDef nota fill:#fdf1de,stroke:#d97706,color:#0b1220
+    class navegador disp
+    class cFront,cGw,cCore,cAgent,cIa,cWorker cont
+    class cRabbit,cPg,vPg,vMl infra
+    class llm externo
+    class env,perfis nota
+```
+
+## Serviços, módulos e por que essa divisão
+
+| Serviço | Stack | Responsabilidade | Por que é um serviço separado |
+|---|---|---|---|
+| `gateway` | Spring Cloud Gateway | única porta de entrada, valida o JWT, roteia, gera `X-Correlation-Id` | o cliente não precisa saber quantos serviços existem; a autenticação é verificada antes de qualquer serviço |
+| `core` | Spring Boot 3.5, Java 21 | cadastro, gamificação, acesso, competências, treinamento | é o monólito modular decidido no B1 (ADR-001): continua um único deploy e um único banco |
+| `agent-service` | Spring Boot 3.4 + Spring AI 1.0.3 | IA generativa: RAG e agentes | ciclo de vida e dependências próprias (SDK de LLM); reiniciar ou trocar de modelo não pode afetar o cadastro (RNF04) |
+| `ia-service` | Python 3.12 + FastAPI | ML (classificação) e busca nos documentos | o ecossistema de ML é Python; não cabe no Core em Java |
+| `ml-worker` | Python + pika | treina o modelo fora do ciclo da requisição | treino é demorado e não pode bloquear a API nem derrubar o `ia-service` (RNF02) |
+
+O Core continua **monólito modular**: `acesso`, `competencias`, `treinamento`, `conquistas`, `recomendacoes` e o núcleo de cadastro. Cada módulo expõe uma interface pública (`...Api`) e mantém a implementação `package-private`.
+
+### Microsserviços e gateway
+
+A arquitetura é **híbrida, e isso é uma decisão, não um acidente**: um monólito modular para o domínio de negócio, que não tem necessidade medida de escala independente, e microsserviços para a IA, que têm stack diferente (Python/ML), ritmo de evolução diferente e risco diferente (um modelo lento não pode travar o cadastro). O Gateway concentra entrada, autenticação e roteamento; os serviços internos não expõem porta para o navegador.
+
+O que **não** foi feito, de propósito: service discovery, service mesh, banco por serviço e rate limiting no Gateway (precisaria de Redis). Com 4 pessoas e um avaliador rodando tudo em uma máquina, cada peça dessas custaria mais do que entrega — o mesmo raciocínio do ADR-001 do B1.
+
+### Arquitetura hexagonal (ports & adapters)
+
+Todos os módulos novos seguem o mesmo formato:
+
+```
+modulo/
+  ModuloApi.java            porta de entrada (interface pública)
+  ModuloService.java        caso de uso (package-private, sem framework)
+  XxxPort.java              portas de saída (interfaces)
+  adapter/jpa|http|rabbit|ai|web/   adapters (só eles conhecem infraestrutura)
+```
+
+A regra é verificada por **testes de arquitetura**, não por convenção: `FronteiraAcessoTest`, `FronteiraMlTest`, `FronteiraTreinamentoTest`, `FronteiraRecomendacaoTest` e `FronteiraAgenteTest` falham se o núcleo importar JPA, HTTP, AMQP, Spring AI — ou se sequer mencionar o nome de um provedor de LLM.
+
+## Comunicação: síncrona (REST) × assíncrona (RabbitMQ)
+
+| Fluxo | Estilo | Por quê |
+|---|---|---|
+| navegador → Gateway → Core / agent-service | **REST** | o usuário está esperando a resposta na tela |
+| Core → `ia-service` (`POST /classificar`) | **REST**, timeout 1,5 s | a classificação é parte da resposta ao usuário; o timeout curto protege o p95 do RNF01 e, se estourar, a resposta vem degradada |
+| agent-service → `ia-service` (`GET /rag/search`) | **REST**, timeout 2 s | a busca alimenta o prompt na mesma requisição |
+| agent-service → Core (consultas e ações aprovadas) | **REST** com o token do usuário | precisa da resposta imediata e da reavaliação de permissão no Core |
+| Core → `ml-worker` (pedido de treinamento) | **RabbitMQ** (`ml.training.requests`) | treino leva minutos; ninguém espera na tela. Fila durável = o pedido é aceito mesmo com o ML fora do ar (RNF02) |
+| `ml-worker` → Core (andamento) | **RabbitMQ** (`ml.training.results`) | o worker não sabe nem precisa saber onde o Core está; o Core consome quando puder |
+
+A regra que usamos: **REST quando alguém está esperando; fila quando o trabalho pode esperar, pode falhar e precisa ser retomado.**
+
+| Fila | Publica | Consome | Garantias |
+|---|---|---|---|
+| `ml.training.requests` | Core | `ml-worker` | durável, mensagem persistente, ack manual, prefetch 1, até 3 tentativas, DLX |
+| `ml.training.requests.dlq` | RabbitMQ (dead-letter) | inspeção manual | guarda o que falhou em definitivo |
+| `ml.training.results` | `ml-worker` | Core (`@RabbitListener`) | `EM_EXECUCAO` / `CONCLUIDO` / `FALHOU`, aplicado de forma idempotente |
+
+## ASRs e ADRs da AF
+
+| ASR | RNF de origem | Como muda a arquitetura |
+|---|---|---|
+| ASR-AF-01 | RNF01 (p95 ≤ 2 s com 300 usuários) | a IA síncrona precisa de timeout e resposta degradada; o treino não pode ser síncrono |
+| ASR-AF-02 | RNF02 (aceitar pedido com ML fora) | exige mensageria durável e persistência do pedido antes de publicar |
+| ASR-AF-03 | RNF03 (dados e acesso dos agentes) | exige identidade propagada ponta a ponta e aprovação humana antes de qualquer ação |
+| ASR-AF-04 | RNF04 (evolução independente da IA) | exige IA fora do Core, atrás de portas, com adapters substituíveis |
+| ASR-AF-05 | RNF05 (custo baixo) | exige funcionar sem LLM, com limite de tokens e cache |
+
+### ADR-AF-01 — Gateway como única entrada, com JWT validado em profundidade
+
+| Campo | Conteúdo |
+|---|---|
+| Status | Aceito |
+| Contexto | Com 4 serviços, o front precisaria conhecer todos e cada um teria que autenticar sozinho. |
+| ASRs | ASR-AF-03 |
+| Alternativas | (A) front fala direto com cada serviço; (B) Gateway valida e os serviços confiam nele; (C) Gateway valida **e** cada serviço valida de novo |
+| Decisão | (C): o Gateway valida o token e repassa `X-User-Email`, `X-User-Papel` e `X-Aluno-Id`; Core e agent-service validam a assinatura novamente. |
+| Consequências | + um serviço exposto por engano não fica aberto; + o segredo é compartilhado por variável de ambiente. − custo de validar duas vezes (desprezível) e um segredo compartilhado em vez de chaves assimétricas. |
+| Revisitar se | o sistema sair de uma máquina única: aí vale JWKS/chave assimétrica e emissor dedicado. |
+
+### ADR-AF-02 — Classificação de competência fora do Core, em Python
+
+| Campo | Conteúdo |
+|---|---|
+| Status | Aceito |
+| Contexto | A classificação precisa de scikit-learn; o Core é Java e não pode travar se o modelo estiver lento. |
+| ASRs | ASR-AF-01, ASR-AF-04 |
+| Alternativas | (A) ML em Java (DJL/Tribuo) dentro do Core; (B) serviço Python chamado por REST; (C) só regras, sem ML |
+| Decisão | (B): `ia-service` com FastAPI, chamado por `RestClient` com timeout de 1,5 s e resposta degradada (`origem: INDISPONIVEL`). |
+| Consequências | + stack adequada e evolução independente; + o Core nunca fica preso ao modelo. − mais um container e uma chamada de rede no caminho da resposta. |
+| Revisitar se | o p95 estourar por causa da rede, ou se a classificação deixar de ser necessária na mesma requisição (aí vira assíncrona também). |
+
+### ADR-AF-03 — Treinamento do modelo por fila, não por requisição
+
+| Campo | Conteúdo |
+|---|---|
+| Status | Aceito |
+| Contexto | Treinar leva minutos; o RNF02 exige aceitar o pedido mesmo com o ML fora do ar. |
+| ASRs | ASR-AF-01, ASR-AF-02 |
+| Alternativas | (A) treinar na requisição; (B) agendador dentro do Core; (C) RabbitMQ com worker dedicado |
+| Decisão | (C): o Core grava a solicitação, publica em fila durável e responde `202 Accepted`; o `ml-worker` consome, treina e publica o resultado. Grava **antes** de publicar e reenvia o que o broker não aceitou. |
+| Consequências | + pedido nunca se perde, o ML pode cair e voltar, retentativas e DLQ; + o `ia-service` recarrega o modelo novo sozinho. − dois componentes a mais (broker e worker) e consistência eventual: o status não é imediato. |
+| Revisitar se | o volume exigir vários workers com coordenação, ou se for preciso confirmação transacional (publisher confirms + outbox). |
+
+### ADR-AF-04 — RAG dividido: recuperação em Python, geração em Spring AI
+
+| Campo | Conteúdo |
+|---|---|
+| Status | Aceito |
+| Contexto | O RF03 pede recomendação fundamentada nos documentos da empresa, e a AF exige Spring AI. |
+| ASRs | ASR-AF-04, ASR-AF-05 |
+| Alternativas | (A) tudo no `agent-service` (inclusive a busca); (B) tudo no Python (inclusive a geração); (C) recuperação no Python, aumento do prompt e geração no `agent-service` |
+| Decisão | (C), com busca por TF-IDF (scikit-learn) e geração por `ChatClient`. O prompt é montado no domínio (`PromptRecomendacao`), testável sem LLM. |
+| Consequências | + usa o melhor de cada stack; + cada resposta cita as fontes; + trocar TF-IDF por embeddings não muda o contrato. − mais um salto de rede e dois lugares para entender o fluxo. |
+| Revisitar se | o corpus crescer muito (aí vale um vector store) ou se sinônimos virarem problema (embeddings). |
+
+### ADR-AF-05 — Agentes propõem; o usuário autoriza
+
+| Campo | Conteúdo |
+|---|---|
+| Status | Aceito |
+| Contexto | O RF04 exige ação com autorização do usuário, e o RNF03 exige proteção de dados. Um modelo pode ser induzido por texto malicioso. |
+| ASRs | ASR-AF-03 |
+| Alternativas | (A) o agente executa direto; (B) o agente executa e dá para desfazer; (C) o agente cria uma proposta e só executa após aprovação explícita |
+| Decisão | (C): toda ferramenta que altera dados apenas cria uma `PropostaDeAcao`. A execução usa o **token do usuário**, o Core reavalia a permissão, a proposta expira em 10 minutos, só o dono decide e cada decisão vale uma vez. |
+| Consequências | + nenhuma ação indevida mesmo que o modelo seja induzido; + auditoria com e-mail mascarado e sem o conteúdo das perguntas. − mais um clique para o usuário; propostas em memória se perdem ao reiniciar o serviço. |
+| Revisitar se | aparecerem ações de baixo risco que mereçam execução direta, ou se as propostas precisarem sobreviver a reinício (aí vão para o banco). |
+
+### ADR-AF-06 — Funcionar sem LLM por padrão (modo `stub`)
+
+| Campo | Conteúdo |
+|---|---|
+| Status | Aceito |
+| Contexto | O RNF05 pede custo baixo e a avaliação precisa rodar em qualquer máquina, com ou sem chave de API. |
+| ASRs | ASR-AF-05, ASR-AF-04 |
+| Alternativas | (A) exigir chave sempre; (B) simular a resposta inteira; (C) dois adapters da mesma porta, escolhidos por configuração |
+| Decisão | (C): `GeracaoStub`/`PlanejadorDeterministico` (padrão) e `GeracaoSpringAi`/`PlanejadorSpringAi` (`LLM_MODE=openai`). O caminho de RAG, proposta e autorização é **idêntico** nos dois modos, e a resposta sempre informa o modo. |
+| Consequências | + `docker compose up --build` funciona sem chave e sem custo; + os testes não dependem de rede. − o modo `stub` escolhe ferramenta por palavras-chave, bem mais simples que um modelo. |
+| Revisitar se | o projeto passar a ter chave garantida em todos os ambientes. |
+
+## Mapa requisito → código → teste
+
+| Req. | Código principal | Testes |
+|---|---|---|
+| RF01 | `controller/`, `service/`, `domain/` (AC1) + `acesso/` | `domainTest/`, `AcessoServiceTest`, `FronteiraAcessoTest` |
+| RF02 | `ia-service/app/classificacao/`, Core `competencias/` | `ia-service/tests/test_classificacao.py`, `CompetenciasServiceTest`, `ClassificadorDeCompetenciaHttpTest`, `FronteiraMlTest` |
+| RNF01 | timeout do adapter, 2 workers do uvicorn | `loadtest/carga-classificacao.js` (k6, 300 VUs), `MlForaDoArIntegracaoTest` |
+| RF05 | Core `treinamento/`, `ia-service/app/worker.py` | `test_worker.py`, `SolicitacaoTreinamentoTest`, `TreinamentoServiceTest`, `ResultadosListenerTest`, `TreinamentoIntegracaoTest` |
+| RNF02 | grava antes de publicar, DLQ, `ReenvioAgendado` | `TreinamentoServiceTest` (broker fora, reenvio), `scripts/teste-rnf02.ps1` |
+| RF03 | `ia-service/app/rag/`, `agent-service/.../recomendacao/` | `test_rag.py`, `RecomendacaoServiceTest`, `DocumentSearchHttpTest`, `GeracaoStubTest` |
+| RNF04 | portas e adapters trocáveis, Core sem dependência de IA | `FronteiraRecomendacaoTest`, `scripts/teste-rnf04.ps1` |
+| RF04 | `agent-service/.../agente/` | `AgenteServiceTest`, `PlanejadorDeterministicoTest`, `CoreHttpTest`, `FronteiraAgenteTest` |
+| RNF03 | Gateway + `JwtFiltro`, `AcessoService`, `Mascara`, auditoria | `AcessoServiceTest`, `JwtAuthFilterTest`, `MascaraTest`, `RepositorioEAuditoriaTest`, `scripts/teste-rnf03.ps1` |
+| RNF05 | `LLM_MODE=stub`, `max-tokens`, cache, `mem_limit` | `GeracaoStubTest`, `RecomendacaoServiceTest` (cache), `docker stats` |
+
+## Endpoints novos da AF
+
+| Método | Rota | Papel | Descrição |
+|---|---|---|---|
+| POST | `/api/v1/auth/login` | público | autentica e devolve o JWT |
+| GET | `/api/v1/auth/eu` | autenticado | dados da sessão atual |
+| POST | `/api/v1/colaboradores/{id}/classificacao` | dono ou ADMIN | classifica o nível por ML (RF02) |
+| POST | `/api/v1/treinamentos` | ADMIN | solicita treinamento do modelo — `202 Accepted` (RF05) |
+| GET | `/api/v1/treinamentos` · `/{id}` | ADMIN | acompanha os pedidos (RF05) |
+| POST | `/api/v1/recomendacoes` | dono ou ADMIN | recomendação com RAG e fontes citadas (RF03) |
+| POST | `/api/v1/agente/conversas` | autenticado | conversa com o assistente (RF04) |
+| GET | `/api/v1/agente/propostas` | autenticado | ações aguardando autorização (RF04) |
+| POST | `/api/v1/agente/propostas/{id}/aprovar` · `/recusar` | dono da proposta | autoriza ou recusa a ação (RF04) |
+| GET | `/api/v1/agente/auditoria` | ADMIN | log de auditoria mascarado (RNF03) |
+
+## Como rodar os testes
+
+```powershell
+# Core (Java) - rodar na raiz do projeto
+.\mvnw test
+
+# Gateway e agent-service (projetos Maven separados, tambem da raiz)
+.\mvnw -f gateway/pom.xml test
+.\mvnw -f agent-service/pom.xml test
+
+# ia-service e ml-worker (Python)
+cd ia-service
+pip install -r requirements.txt -r requirements-dev.txt
+pytest
+cd ..
+
+# Requisitos não funcionais, com o compose no ar
+docker compose --profile loadtest run --rm k6                              # RNF01
+powershell -ExecutionPolicy Bypass -File scripts\teste-rnf02.ps1           # RNF02
+powershell -ExecutionPolicy Bypass -File scripts\teste-rnf03.ps1           # RNF03
+powershell -ExecutionPolicy Bypass -File scripts\teste-rnf04.ps1           # RNF04
+```
+
+Em Linux ou macOS, os mesmos roteiros estão em `scripts/*.sh` (precisam de `curl` e `jq`).
+
+## Limitações conhecidas
+
+**Dados e modelo**
+- O dataset de treino é **sintético** (semente fixa): a acurácia mede o funcionamento do pipeline, não o mundo real.
+- Experiência, horas de estudo e conhecimentos são informados na chamada; o cadastro (RF01) não guarda esses campos.
+- A busca do RAG é TF-IDF, não embeddings: não captura sinônimos ("entrega contínua" × "CD").
+- O corpus institucional é pequeno (6 documentos) e fixo na imagem; não há upload pela interface.
+
+**Mensageria**
+- Sem *publisher confirms*: "enviada ao broker" significa que o `send` não falhou, não que o broker confirmou a persistência.
+- Sem outbox transacional completo; o reenvio cobre a falha entre gravar e publicar, mas um pedido duplicado é possível em caso raro.
+- A DLQ não tem reprocessamento automático.
+
+**Agentes e segurança**
+- Propostas e tela de auditoria ficam **em memória**: reiniciar o `agent-service` perde as pendentes (valem 10 min e não executaram nada). O log da aplicação persiste.
+- O Core não confere se o `alunoId` enviado em `POST /api/matriculas` é o do token; hoje quem garante isso é o agente, que o preenche a partir do token.
+- Sem *rate limiting* no Gateway (precisaria de Redis) e sem refresh token: o JWT vale 120 minutos.
+- Segredo JWT simétrico compartilhado por variável de ambiente, adequado a uma máquina única, não a produção.
+
+**Operação**
+- Tudo roda em uma máquina, com `ddl-auto=update` em vez de migrações versionadas (Flyway/Liquibase).
+- Uma instância de cada serviço: o cache de recomendação é por instância.
+- Sem observabilidade além de logs e `X-Correlation-Id` (sem métricas nem tracing distribuído).
+- O modo `stub` é o padrão; para demonstrar LLM de verdade é preciso chave no `.env`.
+
+## Considerações finais
+
+O que a AF mostrou na prática: **a arquitetura não é escolhida por moda, e sim pelo requisito não funcional que dói**. O mesmo sistema ficou monólito modular onde o problema era organização de regra de negócio (B1) e ganhou serviços separados onde o problema era stack diferente, risco de indisponibilidade e ritmo de evolução próprio (AF). O RNF02 forçou fila, o RNF01 forçou timeout e resposta degradada, o RNF03 forçou aprovação humana e identidade ponta a ponta, o RNF04 forçou portas e adapters, e o RNF05 forçou um sistema que funciona sem LLM.
+
+A decisão de que **todo caminho de IA degrada em vez de falhar** (`INDISPONIVEL`, `RAG_SEM_LLM`, `PENDENTE`) foi a que mais mudou o código: sem ela, qualquer lentidão do modelo derrubaria o cadastro, que é a função mais básica da plataforma.
+
+Próximos passos naturais: migrações versionadas, propostas e auditoria no banco, *publisher confirms* com outbox, embeddings no RAG e observabilidade com métricas e tracing.
+
+---
+
+# AC1 e B1 (entregas anteriores)
+
 ## Descrição do case
 
 **Educação Continuada Gamificada**: uma plataforma de ensino que recompensa o desempenho do aluno. Ao concluir um curso com média acima de 7,0, o aluno ganha o direito de realizar mais 3 cursos gratuitamente — um mecanismo de gamificação para incentivar a continuidade dos estudos e fidelizar o aluno à plataforma.

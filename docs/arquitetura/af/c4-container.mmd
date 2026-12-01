@@ -1,0 +1,40 @@
+%% AF - C4 Nivel 2: Container
+flowchart TB
+    colaborador(["Colaborador / Administrador<br/><i>pessoa</i>"])
+
+    subgraph sistema["GameEducator (docker compose)"]
+        front["Front-end<br/><i>container: nginx + Vue 3</i><br/>telas de cadastro, classificacao,<br/>treinamento, recomendacao e assistente<br/>porta 3000"]
+        gateway["API Gateway<br/><i>container: Spring Cloud Gateway</i><br/>unica entrada, valida JWT,<br/>roteia e propaga correlation-id<br/>porta 8080"]
+        core["Core<br/><i>container: Spring Boot 3.5 / Java 21</i><br/>monolito modular hexagonal:<br/>cadastro, conquistas, acesso,<br/>competencias, treinamento<br/>porta 8081"]
+        agente["agent-service<br/><i>container: Spring Boot + Spring AI</i><br/>IA generativa: recomendacao com RAG<br/>e agentes com aprovacao<br/>porta 8083"]
+        ia["ia-service<br/><i>container: Python + FastAPI</i><br/>classificacao por ML (scikit-learn)<br/>e busca nos documentos (RAG)<br/>porta 8000"]
+        worker["ml-worker<br/><i>container: Python + pika</i><br/>treina o modelo fora da requisicao<br/>(mesma imagem do ia-service)"]
+        fila[("RabbitMQ<br/><i>container: broker 3.13</i><br/>ml.training.requests + DLQ<br/>ml.training.results")]
+        banco[("PostgreSQL 16<br/><i>container: banco</i><br/>alunos, cursos, matriculas,<br/>usuarios, solicitacoes de treinamento")]
+        modelos[("Volume ml_models<br/><i>armazenamento</i><br/>modelo treinado (.joblib)")]
+    end
+
+    llm["Provedor de LLM<br/><i>sistema externo</i>"]
+
+    colaborador -->|"HTTPS"| front
+    front -->|"JSON/HTTP (proxy nginx)"| gateway
+    gateway -->|"JSON/HTTP<br/>/api/**"| core
+    gateway -->|"JSON/HTTP<br/>/api/v1/recomendacoes, /api/v1/agente"| agente
+    core -->|"JPA/JDBC"| banco
+    core -->|"JSON/HTTP, timeout 1,5 s<br/>POST /classificar"| ia
+    core -->|"AMQP: publica pedido<br/>consome resultado"| fila
+    worker -->|"AMQP: consome pedido<br/>publica resultado"| fila
+    worker -->|"grava o modelo"| modelos
+    ia -->|"le o modelo"| modelos
+    agente -->|"JSON/HTTP<br/>GET /rag/search"| ia
+    agente -->|"JSON/HTTP com o token do usuario<br/>consulta e executa acoes aprovadas"| core
+    agente -->|"HTTPS (so com LLM_MODE=openai)"| llm
+
+    classDef pessoa fill:#0d9488,stroke:#0f766e,color:#fff
+    classDef cont fill:#2563eb,stroke:#1e40af,color:#fff
+    classDef infra fill:#7c3aed,stroke:#5b21b6,color:#fff
+    classDef externo fill:#64748b,stroke:#475569,color:#fff
+    class colaborador pessoa
+    class front,gateway,core,agente,ia,worker cont
+    class fila,banco,modelos infra
+    class llm externo

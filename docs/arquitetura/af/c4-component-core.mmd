@@ -1,0 +1,66 @@
+%% AF - C4 Nivel 3: Componentes do Core (monolito modular hexagonal)
+flowchart TB
+    gateway["API Gateway<br/><i>container</i>"]
+
+    subgraph core["Core - Spring Boot (porta 8081)"]
+        subgraph web["Camada web (adapters de entrada)"]
+            ctrlCadastro["AlunoRestController<br/>CursoRestController<br/>MatriculaRestController<br/><i>RF01</i>"]
+            ctrlAuth["AuthRestController + JwtFiltro<br/><i>RNF03</i>"]
+            ctrlComp["CompetenciaRestController<br/><i>RF02</i>"]
+            ctrlTrein["TreinamentoRestController<br/><i>RF05</i>"]
+        end
+
+        subgraph modAcesso["Modulo acesso (hexagonal)"]
+            acessoApi["AcessoApi (porta de entrada)<br/>AcessoService (interno)"]
+            acessoPortas["Portas de saida:<br/>ProvedorDeUsuarios, EmissorDeToken,<br/>CodificadorDeSenha"]
+        end
+
+        subgraph modComp["Modulo competencias (hexagonal)"]
+            compApi["CompetenciasApi (porta de entrada)<br/>CompetenciasService (interno)"]
+            compPortas["Portas de saida:<br/>ClassificadorDeCompetencia, LeitorDePerfil"]
+        end
+
+        subgraph modTrein["Modulo treinamento (hexagonal)"]
+            treinApi["TreinamentoApi (porta de entrada)<br/>TreinamentoService (interno)"]
+            treinPortas["Portas de saida:<br/>PublicadorDePedidos, RepositorioDeSolicitacoes"]
+        end
+
+        subgraph modConq["Modulos da AC1/B1"]
+            conquistas["ConquistasApi + ConquistasService<br/>RecomendacoesApi (regras)<br/>domain (TDD): PlataformaEnsino, Aluno, Matricula"]
+        end
+
+        subgraph adapters["Adapters de saida"]
+            jpa["Spring Data JPA<br/>(usuarios, alunos, cursos,<br/>matriculas, solicitacoes)"]
+            http["RestClient<br/>(ia-service)"]
+            amqp["RabbitTemplate + @RabbitListener<br/>(filas de treinamento)"]
+        end
+    end
+
+    banco[("PostgreSQL")]
+    ia["ia-service"]
+    fila[("RabbitMQ")]
+
+    gateway --> ctrlCadastro & ctrlAuth & ctrlComp & ctrlTrein
+    ctrlAuth --> acessoApi
+    ctrlComp --> compApi
+    ctrlTrein --> treinApi
+    ctrlCadastro --> conquistas
+    acessoApi --- acessoPortas
+    compApi --- compPortas
+    treinApi --- treinPortas
+    acessoPortas --> jpa
+    compPortas --> jpa
+    compPortas --> http
+    treinPortas --> jpa
+    treinPortas --> amqp
+    conquistas --> jpa
+    jpa --> banco
+    http -->|"POST /classificar"| ia
+    amqp <-->|"AMQP"| fila
+
+    classDef cont fill:#2563eb,stroke:#1e40af,color:#fff
+    classDef comp fill:#e9f0fe,stroke:#2563eb,color:#0b1220
+    classDef infra fill:#7c3aed,stroke:#5b21b6,color:#fff
+    class gateway,ia cont
+    class banco,fila infra
+    class ctrlCadastro,ctrlAuth,ctrlComp,ctrlTrein,acessoApi,acessoPortas,compApi,compPortas,treinApi,treinPortas,conquistas,jpa,http,amqp comp
