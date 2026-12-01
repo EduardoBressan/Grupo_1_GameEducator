@@ -1,0 +1,49 @@
+%% AF - C4 Nivel 4: Implantacao (docker compose)
+flowchart TB
+    navegador["Navegador do usuario<br/><i>dispositivo</i>"]
+
+    subgraph maquina["Maquina do avaliador - Docker Engine"]
+        subgraph rede["Rede app_net (bridge)"]
+            cFront["gameeducator-frontend<br/>nginx:1.27-alpine<br/>publica 3000 -> 80<br/>limite 64 MB"]
+            cGw["gameeducator-gateway<br/>JRE 21 (Spring Cloud Gateway)<br/>publica 8080<br/>limite 384 MB"]
+            cCore["gameeducator-core<br/>JRE 21 (Spring Boot)<br/>interno 8081<br/>limite 640 MB"]
+            cAgent["gameeducator-agent<br/>JRE 21 (Spring AI)<br/>interno 8083<br/>limite 512 MB"]
+            cIa["gameeducator-ia<br/>python:3.12-slim (uvicorn, 2 workers)<br/>interno 8000<br/>limite 512 MB"]
+            cWorker["gameeducator-ml-worker<br/>mesma imagem do ia-service<br/>comando: python -m app.worker<br/>limite 384 MB"]
+            cRabbit["gameeducator-rabbitmq<br/>rabbitmq:3.13-management<br/>publica 15672 (painel)<br/>limite 384 MB"]
+            cPg["gameeducator-postgres<br/>postgres:16<br/>interno 5432<br/>limite 384 MB"]
+            vPg[("volume postgres_data")]
+            vMl[("volume ml_models")]
+        end
+        env["arquivo .env (nao versionado)<br/>LLM_MODE, OPENAI_API_KEY,<br/>JWT_SECRET, LLM_MAX_TOKENS"]
+        perfis["perfis opcionais:<br/>--profile tools -> pgadmin (5050)<br/>--profile loadtest -> k6 (RNF01)"]
+    end
+
+    llm["API do provedor de LLM<br/><i>internet</i>"]
+
+    navegador -->|"http://localhost:3000"| cFront
+    navegador -->|"http://localhost:8080 (API e Swagger)"| cGw
+    navegador -->|"http://localhost:15672 (painel das filas)"| cRabbit
+    cFront --> cGw
+    cGw --> cCore & cAgent
+    cCore --> cPg & cIa & cRabbit
+    cAgent --> cIa & cCore
+    cWorker --> cRabbit
+    cPg --- vPg
+    cIa --- vMl
+    cWorker --- vMl
+    env -.->|"variaveis de ambiente"| cAgent
+    env -.-> cGw
+    env -.-> cCore
+    cAgent -.->|"HTTPS, so com LLM_MODE=openai"| llm
+
+    classDef disp fill:#0d9488,stroke:#0f766e,color:#fff
+    classDef cont fill:#2563eb,stroke:#1e40af,color:#fff
+    classDef infra fill:#7c3aed,stroke:#5b21b6,color:#fff
+    classDef externo fill:#64748b,stroke:#475569,color:#fff
+    classDef nota fill:#fdf1de,stroke:#d97706,color:#0b1220
+    class navegador disp
+    class cFront,cGw,cCore,cAgent,cIa,cWorker cont
+    class cRabbit,cPg,vPg,vMl infra
+    class llm externo
+    class env,perfis nota

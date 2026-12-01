@@ -1,0 +1,21 @@
+%% AF - C4 Nivel 1: Contexto
+flowchart TB
+    colaborador(["Colaborador<br/><i>pessoa</i><br/>faz cursos e pede recomendacoes"])
+    admin(["Administrador de RH<br/><i>pessoa</i><br/>gerencia cursos, conclui matriculas<br/>e dispara o treinamento do modelo"])
+
+    subgraph plataforma["GameEducator - plataforma de educacao continuada corporativa"]
+        sistema["GameEducator<br/><i>sistema de software</i><br/>cadastro, gamificacao, classificacao de<br/>competencia por ML, recomendacao com RAG<br/>e assistente com agentes"]
+    end
+
+    llm["Provedor de LLM<br/><i>sistema externo</i><br/>gera texto para recomendacoes<br/>e conversas do assistente"]
+
+    colaborador -->|"usa pelo navegador (HTTPS)"| sistema
+    admin -->|"usa pelo navegador (HTTPS)"| sistema
+    sistema -->|"envia prompt e recebe texto<br/>(HTTPS, opcional: so com LLM_MODE=openai)"| llm
+
+    classDef pessoa fill:#0d9488,stroke:#0f766e,color:#fff
+    classDef interno fill:#2563eb,stroke:#1e40af,color:#fff
+    classDef externo fill:#64748b,stroke:#475569,color:#fff
+    class colaborador,admin pessoa
+    class sistema interno
+    class llm externo

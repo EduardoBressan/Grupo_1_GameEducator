@@ -1,0 +1,53 @@
+%% AF - C4 Nivel 3: Componentes dos servicos de IA
+flowchart TB
+    gateway["API Gateway"]
+    core["Core"]
+
+    subgraph agent["agent-service - Spring Boot + Spring AI (porta 8083)"]
+        seg["JwtFiltro + JwtVerificador<br/><i>RNF03</i>"]
+        subgraph modRec["Modulo recomendacao (hexagonal)"]
+            recApi["RecomendacaoApi / RecomendacaoService<br/>PromptRecomendacao, CacheDeRecomendacoes"]
+            recPortas["Portas: DocumentSearchPort,<br/>AiGenerationPort, PerfilPort"]
+            recAdapt["Adapters: DocumentSearchHttp,<br/>GeracaoStub | GeracaoSpringAi, PerfilCoreHttp"]
+        end
+        subgraph modAg["Modulo agente (hexagonal)"]
+            agApi["AgenteApi / AgenteService<br/>PropostaDeAcao, Mascara, PromptAgente"]
+            agPortas["Portas: Ferramentas, PlanejadorPort,<br/>ConsultasNoCorePort, AcoesNoCorePort,<br/>RepositorioDePropostas, AuditoriaPort"]
+            agAdapt["Adapters: FerramentasSpringAi (@Tool),<br/>PlanejadorDeterministico | PlanejadorSpringAi,<br/>CoreHttp, repositorio e auditoria em memoria"]
+        end
+    end
+
+    subgraph iasvc["ia-service - FastAPI (porta 8000)"]
+        rotaClass["/classificar e /modelo<br/>classificacao/{router, modelo, treino, dataset}<br/><i>RF02</i>"]
+        rotaRag["/rag/search e /rag/documentos<br/>rag/corpus (TF-IDF)<br/><i>RF03</i>"]
+        rotaRec["/recomendacoes/{id}<br/>regras (Desafio 3 do B1)"]
+        docs[("data/docs/*.md<br/>documentos institucionais")]
+        modelo[("volume ml_models<br/>competencia.joblib")]
+    end
+
+    worker["ml-worker<br/>app/worker.py<br/><i>RF05/RNF02</i>"]
+    fila[("RabbitMQ")]
+    llm["Provedor de LLM"]
+
+    gateway --> seg --> recApi & agApi
+    recApi --- recPortas --- recAdapt
+    agApi --- agPortas --- agAdapt
+    recAdapt -->|"GET /rag/search"| rotaRag
+    recAdapt -->|"GET /api/matriculas/aluno/{id}<br/>com o token do usuario"| core
+    recAdapt -.->|"so com LLM_MODE=openai"| llm
+    agAdapt -->|"consulta e executa acoes aprovadas<br/>com o token do usuario"| core
+    agAdapt -.->|"tool calling, so com LLM_MODE=openai"| llm
+    core -->|"POST /classificar"| rotaClass
+    rotaRag --> docs
+    rotaClass --> modelo
+    worker --> modelo
+    worker <-->|"AMQP"| fila
+
+    classDef cont fill:#2563eb,stroke:#1e40af,color:#fff
+    classDef comp fill:#e3f5f2,stroke:#0d9488,color:#0b1220
+    classDef infra fill:#7c3aed,stroke:#5b21b6,color:#fff
+    classDef externo fill:#64748b,stroke:#475569,color:#fff
+    class gateway,core,worker cont
+    class fila,docs,modelo infra
+    class llm externo
+    class seg,recApi,recPortas,recAdapt,agApi,agPortas,agAdapt,rotaClass,rotaRag,rotaRec comp
