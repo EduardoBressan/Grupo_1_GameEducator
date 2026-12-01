@@ -56,4 +56,5 @@ e cache em memoria por 5 min (`cache.recomendacao-ttl-segundos`) para nao pagar 
   so em `ia-service/app/rag/corpus.py`, porque o contrato de `/rag/search` nao muda.
 - Cache em memoria e por instancia: com mais de uma replica do agent-service, o acerto de cache cai (usar Redis).
 - Corpus pequeno e fixo na imagem; nao ha upload de documento pela interface.
-- Sem reranking e sem avaliacao automatica de qualidade (RAGAS) das respostas.
+- Sem reranking. A avaliacao de qualidade com RAGAS existe (RF06, `docs/af/pacote-f-ragas.md`),
+  mas e sob demanda, uma execucao por vez, e nao automatica a cada resposta.

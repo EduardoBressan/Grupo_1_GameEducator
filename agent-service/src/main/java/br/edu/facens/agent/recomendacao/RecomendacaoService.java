@@ -1,5 +1,6 @@
 package br.edu.facens.agent.recomendacao;
 
+import br.edu.facens.agent.avaliacao.RegistroDeExecucoes;
 import br.edu.facens.agent.seguranca.Sessao;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,14 +27,17 @@ class RecomendacaoService implements RecomendacaoApi {
     private final DocumentSearchPort busca;
     private final AiGenerationPort geracao;
     private final PerfilPort perfis;
+    private final RegistroDeExecucoes execucoes;
     private final CacheDeRecomendacoes cache;
     private final Clock relogio;
 
-    RecomendacaoService(DocumentSearchPort busca, AiGenerationPort geracao, PerfilPort perfis, Clock relogio,
+    RecomendacaoService(DocumentSearchPort busca, AiGenerationPort geracao, PerfilPort perfis,
+                        RegistroDeExecucoes execucoes, Clock relogio,
                         @Value("${cache.recomendacao-ttl-segundos:300}") long ttlSegundos) {
         this.busca = busca;
         this.geracao = geracao;
         this.perfis = perfis;
+        this.execucoes = execucoes;
         this.relogio = relogio;
         this.cache = new CacheDeRecomendacoes(Duration.ofSeconds(ttlSegundos), relogio);
     }
@@ -79,10 +83,30 @@ class RecomendacaoService implements RecomendacaoApi {
             String texto = geracao.gerar(pedidoDeGeracao);
             Recomendacao pronta = resposta(alvo, Recomendacao.Origem.RAG_LLM, texto, trechos, perfil.isPresent());
             cache.guardar(chave, pronta);
+            registrarParaAvaliacao(sessao, alvo, pedido, pronta);
             return pronta;
         } catch (GeracaoIndisponivelException e) {
             LOG.warn("Gerador de texto indisponivel; devolvendo so os trechos (aluno {}): {}", alvo, e.getMessage());
-            return resposta(alvo, Recomendacao.Origem.RAG_SEM_LLM, resumoDosTrechos(trechos), trechos, perfil.isPresent());
+            Recomendacao semLlm = resposta(alvo, Recomendacao.Origem.RAG_SEM_LLM, resumoDosTrechos(trechos),
+                    trechos, perfil.isPresent());
+            registrarParaAvaliacao(sessao, alvo, pedido, semLlm);
+            return semLlm;
+        }
+    }
+
+    // RF06: guarda a evidencia da execucao (pergunta, trechos recuperados e resposta) para o RAGAS medir depois.
+    // So o que teve documento recuperado entra; resposta em cache nao e registrada de novo.
+    // O registro nunca pode quebrar a recomendacao: falha aqui vira aviso, nao erro para o usuario.
+    private void registrarParaAvaliacao(Sessao sessao, Long alunoId, String pergunta, Recomendacao recomendacao) {
+        try {
+            List<String> contextos = recomendacao.fontes().stream()
+                    .map(t -> "[" + t.documento() + " / " + t.secao() + "] " + t.texto())
+                    .toList();
+            execucoes.registrar(sessao.email(), alunoId, pergunta, contextos, recomendacao.texto(),
+                    recomendacao.origem().name());
+        } catch (RuntimeException e) {
+            LOG.warn("Nao foi possivel registrar a execucao do RAG para avaliacao (aluno {}): {}",
+                    alunoId, e.getMessage());
         }
     }
 

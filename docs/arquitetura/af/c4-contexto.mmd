@@ -4,10 +4,10 @@ flowchart TB
     admin(["Administrador de RH<br/><i>pessoa</i><br/>gerencia cursos, conclui matriculas<br/>e dispara o treinamento do modelo"])
 
     subgraph plataforma["GameEducator - plataforma de educacao continuada corporativa"]
-        sistema["GameEducator<br/><i>sistema de software</i><br/>cadastro, gamificacao, classificacao de<br/>competencia por ML, recomendacao com RAG<br/>e assistente com agentes"]
+        sistema["GameEducator<br/><i>sistema de software</i><br/>cadastro, gamificacao, classificacao de<br/>competencia por ML, recomendacao com RAG,<br/>assistente com agentes e avaliacao da<br/>qualidade das respostas (RAGAS)"]
     end
 
-    llm["Provedor de LLM<br/><i>sistema externo</i><br/>gera texto para recomendacoes<br/>e conversas do assistente"]
+    llm["Provedor de LLM<br/><i>sistema externo</i><br/>gera texto para recomendacoes e conversas,<br/>e faz o papel de juiz nas metricas do RAGAS"]
 
     colaborador -->|"usa pelo navegador (HTTPS)"| sistema
     admin -->|"usa pelo navegador (HTTPS)"| sistema

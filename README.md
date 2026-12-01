@@ -43,7 +43,7 @@ Usuários de exemplo (criados automaticamente):
 
 ## Problema
 
-A empresa precisa capacitar colaboradores em escala. Hoje o RH não sabe em que nível cada pessoa está, monta trilhas no "achismo", e cada pedido de orientação depende de alguém do RH responder. A AF estende o GameEducator com: classificação de nível por aprendizado de máquina, recomendação de trilha fundamentada nos documentos oficiais da empresa (RAG) e um assistente que executa ações **somente** com autorização explícita de quem pediu.
+A empresa precisa capacitar colaboradores em escala. Hoje o RH não sabe em que nível cada pessoa está, monta trilhas no "achismo", e cada pedido de orientação depende de alguém do RH responder. A AF estende o GameEducator com: classificação de nível por aprendizado de máquina, recomendação de trilha fundamentada nos documentos oficiais da empresa (RAG) e um assistente que executa ações **somente** com autorização explícita de quem pediu. Como todas essas respostas são geradas por IA, a AF também mede **a qualidade delas**, com RAGAS, em vez de confiar que "pareceu bom".
 
 ### Requisitos funcionais
 
@@ -54,6 +54,7 @@ A empresa precisa capacitar colaboradores em escala. Hoje o RH não sabe em que 
 | RF03 | Recomendar trilha com base nos documentos institucionais (RAG) | `ia-service` (busca) + `agent-service` (geração com Spring AI) |
 | RF04 | Assistente com agentes que agem **com autorização do usuário** | `agent-service`, módulo `agente` |
 | RF05 | Acompanhar os pedidos de treinamento do modelo | Core, módulo `treinamento` + `ml-worker` |
+| RF06 | Avaliar a qualidade das respostas do RAG (RAGAS) | `avaliacao-service` (FastAPI + RAGAS) + `agent-service`, módulo `avaliacao` |
 
 ### Requisitos não funcionais
 
@@ -63,18 +64,20 @@ A empresa precisa capacitar colaboradores em escala. Hoje o RH não sabe em que 
 | RNF02 | Aceitar pedidos de treinamento mesmo com o ML fora do ar | grava antes de publicar, fila durável, reenvio automático, DLQ | `scripts/teste-rnf02.ps1` |
 | RNF03 | Proteção de dados e controle de acesso dos agentes | JWT no Gateway e nos serviços, regra de dono, proposta + autorização, auditoria mascarada | `scripts/teste-rnf03.ps1` |
 | RNF04 | Componentes de IA evoluem de forma independente | serviços separados, portas e adapters trocáveis, Core sem nenhuma dependência de IA | `scripts/teste-rnf04.ps1` |
-| RNF05 | Custo baixo de operação | modo `stub` sem LLM, `max-tokens` limitado, cache de 5 min, ML local (TF-IDF e regressão logística), limite de memória por container | `docker stats` + `.env` |
+| RNF05 | Custo baixo de operação | modo `stub` sem LLM, `max-tokens` limitado, cache de 5 min, ML local (TF-IDF e regressão logística), limite de memória por container; a avaliação RAGAS é **sob demanda**, nunca automática | `docker stats` + `.env` |
 
 ### Divisão por integrante (2 requisitos cada)
 
 | Integrante | Requisitos | Branch |
 |---|---|---|
-| **Luiza Bottesi** *(tech lead)* | Fundação (compose, Gateway, login/JWT, front, esqueletos) + **RF05 e RNF02** | `feature/af-fundacao`, `feature/af-b-treinamento-async` |
+| **Luiza Bottesi** *(tech lead)* | Fundação (compose, Gateway, login/JWT, front, esqueletos) + **RF05 e RNF02** + **RF06** | `feature/af-fundacao`, `feature/af-b-treinamento-async`, `feature/af-f-ragas` |
 | **Eduardo Bressan Paixão** | **RF02 e RNF01** | `feature/af-a-ml-classificacao` |
 | **Felipe Rondello A. Lopes** | **RF03 e RNF04** | `feature/af-c-rag-evolucao` |
 | **João Guilherme Borges** | **RF04 e RNF03** | `feature/af-d-agente-seguranca` |
 
 > RF01 vem da AC1 (não é inédito) e RNF05 é transversal: os dois foram tratados como requisitos de todo o grupo, por isso cada integrante assina 2 requisitos inéditos.
+>
+> O **RF06 (RAGAS)** é o requisito de qualidade pedido pela professora. Ele mede o RAG do RF03, mas vive em um serviço próprio e é apresentado pela tech lead, para não desequilibrar a divisão de 2 requisitos por integrante.
 
 ## C4
 
@@ -83,15 +86,16 @@ Os quatro diagramas também estão em [`docs/arquitetura/af/`](docs/arquitetura/
 ### Nível 1 — Contexto
 
 ```mermaid
+%% AF - C4 Nivel 1: Contexto
 flowchart TB
     colaborador(["Colaborador<br/><i>pessoa</i><br/>faz cursos e pede recomendacoes"])
     admin(["Administrador de RH<br/><i>pessoa</i><br/>gerencia cursos, conclui matriculas<br/>e dispara o treinamento do modelo"])
 
     subgraph plataforma["GameEducator - plataforma de educacao continuada corporativa"]
-        sistema["GameEducator<br/><i>sistema de software</i><br/>cadastro, gamificacao, classificacao de<br/>competencia por ML, recomendacao com RAG<br/>e assistente com agentes"]
+        sistema["GameEducator<br/><i>sistema de software</i><br/>cadastro, gamificacao, classificacao de<br/>competencia por ML, recomendacao com RAG,<br/>assistente com agentes e avaliacao da<br/>qualidade das respostas (RAGAS)"]
     end
 
-    llm["Provedor de LLM<br/><i>sistema externo</i><br/>gera texto para recomendacoes<br/>e conversas do assistente"]
+    llm["Provedor de LLM<br/><i>sistema externo</i><br/>gera texto para recomendacoes e conversas,<br/>e faz o papel de juiz nas metricas do RAGAS"]
 
     colaborador -->|"usa pelo navegador (HTTPS)"| sistema
     admin -->|"usa pelo navegador (HTTPS)"| sistema
@@ -108,19 +112,22 @@ flowchart TB
 ### Nível 2 — Container
 
 ```mermaid
+%% AF - C4 Nivel 2: Container
 flowchart TB
     colaborador(["Colaborador / Administrador<br/><i>pessoa</i>"])
 
     subgraph sistema["GameEducator (docker compose)"]
-        front["Front-end<br/><i>container: nginx + Vue 3</i><br/>telas de cadastro, classificacao,<br/>treinamento, recomendacao e assistente<br/>porta 3000"]
+        front["Front-end<br/><i>container: nginx + Vue 3</i><br/>telas de cadastro, classificacao, treinamento,<br/>recomendacao, assistente e qualidade do RAG<br/>porta 3000"]
         gateway["API Gateway<br/><i>container: Spring Cloud Gateway</i><br/>unica entrada, valida JWT,<br/>roteia e propaga correlation-id<br/>porta 8080"]
         core["Core<br/><i>container: Spring Boot 3.5 / Java 21</i><br/>monolito modular hexagonal:<br/>cadastro, conquistas, acesso,<br/>competencias, treinamento<br/>porta 8081"]
         agente["agent-service<br/><i>container: Spring Boot + Spring AI</i><br/>IA generativa: recomendacao com RAG<br/>e agentes com aprovacao<br/>porta 8083"]
         ia["ia-service<br/><i>container: Python + FastAPI</i><br/>classificacao por ML (scikit-learn)<br/>e busca nos documentos (RAG)<br/>porta 8000"]
+        avaliacao["avaliacao-service<br/><i>container: Python + FastAPI + RAGAS</i><br/>mede a qualidade das respostas do RAG:<br/>fidelidade, relevancia, precisao e recall<br/>porta 8000 (rede interna)"]
         worker["ml-worker<br/><i>container: Python + pika</i><br/>treina o modelo fora da requisicao<br/>(mesma imagem do ia-service)"]
         fila[("RabbitMQ<br/><i>container: broker 3.13</i><br/>ml.training.requests + DLQ<br/>ml.training.results")]
         banco[("PostgreSQL 16<br/><i>container: banco</i><br/>alunos, cursos, matriculas,<br/>usuarios, solicitacoes de treinamento")]
         modelos[("Volume ml_models<br/><i>armazenamento</i><br/>modelo treinado (.joblib)")]
+        experimentos[("Volume avaliacao_dados<br/><i>armazenamento</i><br/>resultado das avaliacoes (JSON)")]
     end
 
     llm["Provedor de LLM<br/><i>sistema externo</i>"]
@@ -128,7 +135,7 @@ flowchart TB
     colaborador -->|"HTTPS"| front
     front -->|"JSON/HTTP (proxy nginx)"| gateway
     gateway -->|"JSON/HTTP<br/>/api/**"| core
-    gateway -->|"JSON/HTTP<br/>/api/v1/recomendacoes, /api/v1/agente"| agente
+    gateway -->|"JSON/HTTP<br/>/api/v1/recomendacoes, /api/v1/agente, /api/v1/avaliacoes"| agente
     core -->|"JPA/JDBC"| banco
     core -->|"JSON/HTTP, timeout 1,5 s<br/>POST /classificar"| ia
     core -->|"AMQP: publica pedido<br/>consome resultado"| fila
@@ -137,21 +144,25 @@ flowchart TB
     ia -->|"le o modelo"| modelos
     agente -->|"JSON/HTTP<br/>GET /rag/search"| ia
     agente -->|"JSON/HTTP com o token do usuario<br/>consulta e executa acoes aprovadas"| core
+    agente -->|"JSON/HTTP, assincrono<br/>POST /experiments/run, GET /experiments/{id}"| avaliacao
+    avaliacao -->|"grava o resultado"| experimentos
     agente -->|"HTTPS (so com LLM_MODE=openai)"| llm
+    avaliacao -->|"HTTPS: LLM juiz do RAGAS<br/>(so com OPENAI_API_KEY)"| llm
 
     classDef pessoa fill:#0d9488,stroke:#0f766e,color:#fff
     classDef cont fill:#2563eb,stroke:#1e40af,color:#fff
     classDef infra fill:#7c3aed,stroke:#5b21b6,color:#fff
     classDef externo fill:#64748b,stroke:#475569,color:#fff
     class colaborador pessoa
-    class front,gateway,core,agente,ia,worker cont
-    class fila,banco,modelos infra
+    class front,gateway,core,agente,ia,avaliacao,worker cont
+    class fila,banco,modelos,experimentos infra
     class llm externo
 ```
 
 ### Nível 3 — Componentes do Core
 
 ```mermaid
+%% AF - C4 Nivel 3: Componentes do Core (monolito modular hexagonal)
 flowchart TB
     gateway["API Gateway<br/><i>container</i>"]
 
@@ -222,6 +233,7 @@ flowchart TB
 ### Nível 3 — Componentes dos serviços de IA
 
 ```mermaid
+%% AF - C4 Nivel 3: Componentes dos servicos de IA
 flowchart TB
     gateway["API Gateway"]
     core["Core"]
@@ -232,6 +244,11 @@ flowchart TB
             recApi["RecomendacaoApi / RecomendacaoService<br/>PromptRecomendacao, CacheDeRecomendacoes"]
             recPortas["Portas: DocumentSearchPort,<br/>AiGenerationPort, PerfilPort"]
             recAdapt["Adapters: DocumentSearchHttp,<br/>GeracaoStub | GeracaoSpringAi, PerfilCoreHttp"]
+        end
+        subgraph modAval["Modulo avaliacao (hexagonal)"]
+            avApi["AvaliacaoApi / AvaliacaoService<br/>ExecucaoRag, ResultadoDaAvaliacao<br/><i>RF06</i>"]
+            avPortas["Portas: RegistroDeExecucoes,<br/>AvaliadorRagPort"]
+            avAdapt["Adapters: AvaliadorRagHttp,<br/>RegistroDeExecucoesEmMemoria"]
         end
         subgraph modAg["Modulo agente (hexagonal)"]
             agApi["AgenteApi / AgenteService<br/>PropostaDeAcao, Mascara, PromptAgente"]
@@ -248,18 +265,29 @@ flowchart TB
         modelo[("volume ml_models<br/>competencia.joblib")]
     end
 
+    subgraph avalsvc["avaliacao-service - FastAPI + RAGAS (porta 8000, rede interna)"]
+        rotaExp["/experiments/run e /experiments/{id}<br/>app/main.py<br/><i>RF06</i>"]
+        runner["app/ragas_runner.py<br/>faithfulness, answer_relevancy,<br/>context_precision, context_recall"]
+        expDados[("volume avaliacao_dados<br/>um JSON por avaliacao")]
+    end
+
     worker["ml-worker<br/>app/worker.py<br/><i>RF05/RNF02</i>"]
     fila[("RabbitMQ")]
     llm["Provedor de LLM"]
 
-    gateway --> seg --> recApi & agApi
+    gateway --> seg --> recApi & agApi & avApi
     recApi --- recPortas --- recAdapt
     agApi --- agPortas --- agAdapt
+    avApi --- avPortas --- avAdapt
+    recApi -->|"registra a evidencia da execucao"| avPortas
     recAdapt -->|"GET /rag/search"| rotaRag
     recAdapt -->|"GET /api/matriculas/aluno/{id}<br/>com o token do usuario"| core
     recAdapt -.->|"so com LLM_MODE=openai"| llm
     agAdapt -->|"consulta e executa acoes aprovadas<br/>com o token do usuario"| core
     agAdapt -.->|"tool calling, so com LLM_MODE=openai"| llm
+    avAdapt -->|"POST /experiments/run<br/>GET /experiments/{id}"| rotaExp
+    rotaExp --> runner --> expDados
+    runner -.->|"LLM juiz, so com OPENAI_API_KEY"| llm
     core -->|"POST /classificar"| rotaClass
     rotaRag --> docs
     rotaClass --> modelo
@@ -271,14 +299,15 @@ flowchart TB
     classDef infra fill:#7c3aed,stroke:#5b21b6,color:#fff
     classDef externo fill:#64748b,stroke:#475569,color:#fff
     class gateway,core,worker cont
-    class fila,docs,modelo infra
+    class fila,docs,modelo,expDados infra
     class llm externo
-    class seg,recApi,recPortas,recAdapt,agApi,agPortas,agAdapt,rotaClass,rotaRag,rotaRec comp
+    class seg,recApi,recPortas,recAdapt,agApi,agPortas,agAdapt,avApi,avPortas,avAdapt,rotaClass,rotaRag,rotaRec,rotaExp,runner comp
 ```
 
 ### Nível 4 — Implantação
 
 ```mermaid
+%% AF - C4 Nivel 4: Implantacao (docker compose)
 flowchart TB
     navegador["Navegador do usuario<br/><i>dispositivo</i>"]
 
@@ -289,13 +318,15 @@ flowchart TB
             cCore["gameeducator-core<br/>JRE 21 (Spring Boot)<br/>interno 8081<br/>limite 640 MB"]
             cAgent["gameeducator-agent<br/>JRE 21 (Spring AI)<br/>interno 8083<br/>limite 512 MB"]
             cIa["gameeducator-ia<br/>python:3.12-slim (uvicorn, 2 workers)<br/>interno 8000<br/>limite 512 MB"]
+            cAval["gameeducator-avaliacao<br/>python:3.12-slim (FastAPI + RAGAS)<br/>interno 8000<br/>limite 768 MB"]
             cWorker["gameeducator-ml-worker<br/>mesma imagem do ia-service<br/>comando: python -m app.worker<br/>limite 384 MB"]
             cRabbit["gameeducator-rabbitmq<br/>rabbitmq:3.13-management<br/>publica 15672 (painel)<br/>limite 384 MB"]
             cPg["gameeducator-postgres<br/>postgres:16<br/>interno 5432<br/>limite 384 MB"]
             vPg[("volume postgres_data")]
             vMl[("volume ml_models")]
+            vAval[("volume avaliacao_dados")]
         end
-        env["arquivo .env (nao versionado)<br/>LLM_MODE, OPENAI_API_KEY,<br/>JWT_SECRET, LLM_MAX_TOKENS"]
+        env["arquivo .env (nao versionado)<br/>LLM_MODE, OPENAI_API_KEY, JWT_SECRET,<br/>LLM_MAX_TOKENS, RAGAS_JUDGE_MODEL"]
         perfis["perfis opcionais:<br/>--profile tools -> pgadmin (5050)<br/>--profile loadtest -> k6 (RNF01)"]
     end
 
@@ -307,15 +338,18 @@ flowchart TB
     cFront --> cGw
     cGw --> cCore & cAgent
     cCore --> cPg & cIa & cRabbit
-    cAgent --> cIa & cCore
+    cAgent --> cIa & cCore & cAval
     cWorker --> cRabbit
     cPg --- vPg
     cIa --- vMl
+    cAval --- vAval
     cWorker --- vMl
     env -.->|"variaveis de ambiente"| cAgent
     env -.-> cGw
     env -.-> cCore
+    env -.-> cAval
     cAgent -.->|"HTTPS, so com LLM_MODE=openai"| llm
+    cAval -.->|"HTTPS: LLM juiz do RAGAS,<br/>so com OPENAI_API_KEY"| llm
 
     classDef disp fill:#0d9488,stroke:#0f766e,color:#fff
     classDef cont fill:#2563eb,stroke:#1e40af,color:#fff
@@ -323,8 +357,8 @@ flowchart TB
     classDef externo fill:#64748b,stroke:#475569,color:#fff
     classDef nota fill:#fdf1de,stroke:#d97706,color:#0b1220
     class navegador disp
-    class cFront,cGw,cCore,cAgent,cIa,cWorker cont
-    class cRabbit,cPg,vPg,vMl infra
+    class cFront,cGw,cCore,cAgent,cIa,cAval,cWorker cont
+    class cRabbit,cPg,vPg,vMl,vAval infra
     class llm externo
     class env,perfis nota
 ```
@@ -337,6 +371,7 @@ flowchart TB
 | `core` | Spring Boot 3.5, Java 21 | cadastro, gamificação, acesso, competências, treinamento | é o monólito modular decidido no B1 (ADR-001): continua um único deploy e um único banco |
 | `agent-service` | Spring Boot 3.4 + Spring AI 1.0.3 | IA generativa: RAG e agentes | ciclo de vida e dependências próprias (SDK de LLM); reiniciar ou trocar de modelo não pode afetar o cadastro (RNF04) |
 | `ia-service` | Python 3.12 + FastAPI | ML (classificação) e busca nos documentos | o ecossistema de ML é Python; não cabe no Core em Java |
+| `avaliacao-service` | Python 3.12 + FastAPI + RAGAS | mede a qualidade das respostas do RAG (RF06) | o RAGAS traz `ragas`, `langchain` e `datasets`; colocar isso no `ia-service` pesaria a imagem que precisa responder rápido no RNF01. Também é a peça que pode falhar sem afetar o usuário |
 | `ml-worker` | Python + pika | treina o modelo fora do ciclo da requisição | treino é demorado e não pode bloquear a API nem derrubar o `ia-service` (RNF02) |
 
 O Core continua **monólito modular**: `acesso`, `competencias`, `treinamento`, `conquistas`, `recomendacoes` e o núcleo de cadastro. Cada módulo expõe uma interface pública (`...Api`) e mantém a implementação `package-private`.
@@ -359,7 +394,7 @@ modulo/
   adapter/jpa|http|rabbit|ai|web/   adapters (só eles conhecem infraestrutura)
 ```
 
-A regra é verificada por **testes de arquitetura**, não por convenção: `FronteiraAcessoTest`, `FronteiraMlTest`, `FronteiraTreinamentoTest`, `FronteiraRecomendacaoTest` e `FronteiraAgenteTest` falham se o núcleo importar JPA, HTTP, AMQP, Spring AI — ou se sequer mencionar o nome de um provedor de LLM.
+A regra é verificada por **testes de arquitetura**, não por convenção: `FronteiraAcessoTest`, `FronteiraMlTest`, `FronteiraTreinamentoTest`, `FronteiraRecomendacaoTest`, `FronteiraAgenteTest` e `FronteiraAvaliacaoTest` falham se o núcleo importar JPA, HTTP, AMQP, Spring AI — ou se sequer mencionar o nome de um provedor de LLM ou do próprio RAGAS.
 
 ## Comunicação: síncrona (REST) × assíncrona (RabbitMQ)
 
@@ -369,6 +404,7 @@ A regra é verificada por **testes de arquitetura**, não por convenção: `Fron
 | Core → `ia-service` (`POST /classificar`) | **REST**, timeout 1,5 s | a classificação é parte da resposta ao usuário; o timeout curto protege o p95 do RNF01 e, se estourar, a resposta vem degradada |
 | agent-service → `ia-service` (`GET /rag/search`) | **REST**, timeout 2 s | a busca alimenta o prompt na mesma requisição |
 | agent-service → Core (consultas e ações aprovadas) | **REST** com o token do usuário | precisa da resposta imediata e da reavaliação de permissão no Core |
+| agent-service → `avaliacao-service` (`POST /experiments/run`) | **REST que devolve `202`**, resultado consultado depois | o RAGAS chama o LLM juiz várias vezes e leva dezenas de segundos; ninguém espera a nota. Não virou fila porque a avaliação é pedida por uma pessoa olhando a tela, pode ser descartada e não precisa de retomada garantida (diferente do treino) |
 | Core → `ml-worker` (pedido de treinamento) | **RabbitMQ** (`ml.training.requests`) | treino leva minutos; ninguém espera na tela. Fila durável = o pedido é aceito mesmo com o ML fora do ar (RNF02) |
 | `ml-worker` → Core (andamento) | **RabbitMQ** (`ml.training.results`) | o worker não sabe nem precisa saber onde o Core está; o Core consome quando puder |
 
@@ -389,6 +425,7 @@ A regra que usamos: **REST quando alguém está esperando; fila quando o trabalh
 | ASR-AF-03 | RNF03 (dados e acesso dos agentes) | exige identidade propagada ponta a ponta e aprovação humana antes de qualquer ação |
 | ASR-AF-04 | RNF04 (evolução independente da IA) | exige IA fora do Core, atrás de portas, com adapters substituíveis |
 | ASR-AF-05 | RNF05 (custo baixo) | exige funcionar sem LLM, com limite de tokens e cache |
+| ASR-AF-06 | RF06 (qualidade verificável do RAG) | exige guardar a evidência de cada execução (pergunta, trechos, resposta) e um avaliador fora do caminho do usuário |
 
 ### ADR-AF-01 — Gateway como única entrada, com JWT validado em profundidade
 
@@ -462,6 +499,21 @@ A regra que usamos: **REST quando alguém está esperando; fila quando o trabalh
 | Consequências | + `docker compose up --build` funciona sem chave e sem custo; + os testes não dependem de rede. − o modo `stub` escolhe ferramenta por palavras-chave, bem mais simples que um modelo. |
 | Revisitar se | o projeto passar a ter chave garantida em todos os ambientes. |
 
+### ADR-AF-07 — Avaliar a qualidade do RAG com RAGAS, em um serviço separado e sob demanda
+
+| Campo | Conteúdo |
+|---|---|
+| Status | Aceito |
+| Contexto | O RAG responde com texto gerado. Sem medição, "a resposta está boa" é opinião. O RAGAS mede fidelidade (a resposta se apoia nos trechos recuperados?), relevância, e — quando há resposta de referência — precisão e recall do contexto. O custo é alto: ele usa um LLM como juiz e faz várias chamadas por avaliação. |
+| ASRs | ASR-AF-06, ASR-AF-05, ASR-AF-04 |
+| Alternativas | (A) RAGAS dentro do `ia-service`; (B) avaliar automaticamente toda recomendação; (C) serviço próprio, acionado sob demanda, com resultado consultado depois |
+| Decisão | (C). O `avaliacao-service` é um contêiner próprio (FastAPI + RAGAS) com o mesmo contrato da V5.3.2 da disciplina: `POST /experiments/run` devolve `202` e `GET /experiments/{id}` traz o resultado. O `agent-service` guarda a evidência de cada execução do RAG e fala com o avaliador por uma porta (`AvaliadorRagPort`). |
+| Consequências | + o RNF01 não é afetado: nenhuma avaliação entra no caminho da resposta ao usuário; + as dependências pesadas do RAGAS ficam fora da imagem que precisa ser rápida; + trocar o RAGAS por outro framework de métricas é trocar um adapter. − sobe um nono contêiner e o primeiro build fica mais lento; − sem `OPENAI_API_KEY` nenhuma métrica é calculada. |
+| Por que não a (B) | avaliar toda recomendação multiplicaria o custo por usuário e contrariaria o RNF05, para medir sempre a mesma coisa. |
+| Revisitar se | o corpus passar a mudar com frequência: aí vale um conjunto fixo de perguntas avaliado a cada mudança, dentro de um pipeline, e não pela tela. |
+
+> **Honestidade das métricas.** Sem chave, a avaliação termina como `falhou` com o motivo `SEM_CHAVE`, e a tela diz isso. Métrica sem nota numérica aparece como "não calculada" — nunca como zero. Essa regra está testada nos dois lados (`test_avaliacao.py` e `AvaliadorRagHttpTest`).
+
 ## Mapa requisito → código → teste
 
 | Req. | Código principal | Testes |
@@ -475,7 +527,8 @@ A regra que usamos: **REST quando alguém está esperando; fila quando o trabalh
 | RNF04 | portas e adapters trocáveis, Core sem dependência de IA | `FronteiraRecomendacaoTest`, `scripts/teste-rnf04.ps1` |
 | RF04 | `agent-service/.../agente/` | `AgenteServiceTest`, `PlanejadorDeterministicoTest`, `CoreHttpTest`, `FronteiraAgenteTest` |
 | RNF03 | Gateway + `JwtFiltro`, `AcessoService`, `Mascara`, auditoria | `AcessoServiceTest`, `JwtAuthFilterTest`, `MascaraTest`, `RepositorioEAuditoriaTest`, `scripts/teste-rnf03.ps1` |
-| RNF05 | `LLM_MODE=stub`, `max-tokens`, cache, `mem_limit` | `GeracaoStubTest`, `RecomendacaoServiceTest` (cache), `docker stats` |
+| RF06 | `avaliacao-service/app/`, `agent-service/.../avaliacao/` | `avaliacao-service/tests/test_avaliacao.py` (24 casos), `AvaliacaoServiceTest`, `AvaliadorRagHttpTest`, `RegistroDeExecucoesEmMemoriaTest`, `FronteiraAvaliacaoTest` |
+| RNF05 | `LLM_MODE=stub`, `max-tokens`, cache, `mem_limit`, avaliação sob demanda | `GeracaoStubTest`, `RecomendacaoServiceTest` (cache), `docker stats` |
 
 ## Endpoints novos da AF
 
@@ -491,6 +544,9 @@ A regra que usamos: **REST quando alguém está esperando; fila quando o trabalh
 | GET | `/api/v1/agente/propostas` | autenticado | ações aguardando autorização (RF04) |
 | POST | `/api/v1/agente/propostas/{id}/aprovar` · `/recusar` | dono da proposta | autoriza ou recusa a ação (RF04) |
 | GET | `/api/v1/agente/auditoria` | ADMIN | log de auditoria mascarado (RNF03) |
+| GET | `/api/v1/avaliacoes/execucoes` | autenticado | execuções do RAG que podem ser avaliadas (RF06) |
+| POST | `/api/v1/avaliacoes` | dono da execução | inicia a avaliação RAGAS — `202 Accepted` (RF06) |
+| GET | `/api/v1/avaliacoes/{id}` | dono da execução | resultado da avaliação, com as métricas (RF06) |
 
 ## Como rodar os testes
 
@@ -508,11 +564,19 @@ pip install -r requirements.txt -r requirements-dev.txt
 pytest
 cd ..
 
+# avaliacao-service (RAGAS). Os testes NAO precisam de chave nem da internet:
+# a execucao das metricas e substituida, e o que se verifica e o contrato e a honestidade do servico.
+cd avaliacao-service
+pip install -r requirements-dev.txt
+pytest
+cd ..
+
 # Requisitos não funcionais, com o compose no ar
 docker compose --profile loadtest run --rm k6                              # RNF01
 powershell -ExecutionPolicy Bypass -File scripts\teste-rnf02.ps1           # RNF02
 powershell -ExecutionPolicy Bypass -File scripts\teste-rnf03.ps1           # RNF03
 powershell -ExecutionPolicy Bypass -File scripts\teste-rnf04.ps1           # RNF04
+powershell -ExecutionPolicy Bypass -File scripts\teste-rf06.ps1            # RF06 (RAGAS)
 ```
 
 Em Linux ou macOS, os mesmos roteiros estão em `scripts/*.sh` (precisam de `curl` e `jq`).
@@ -536,19 +600,30 @@ Em Linux ou macOS, os mesmos roteiros estão em `scripts/*.sh` (precisam de `cur
 - Sem *rate limiting* no Gateway (precisaria de Redis) e sem refresh token: o JWT vale 120 minutos.
 - Segredo JWT simétrico compartilhado por variável de ambiente, adequado a uma máquina única, não a produção.
 
+**Avaliação da qualidade (RAGAS)**
+- O RAGAS usa um **LLM como juiz**: sem `OPENAI_API_KEY` nenhuma métrica é calculada, e a tela diz isso em vez de mostrar zero.
+- Precisão e recall de contexto só são calculados quando alguém escreve a **resposta de referência**; sem ela, apenas fidelidade e relevância.
+- A avaliação é de **uma execução por vez**, pedida na tela. Não há conjunto fixo de perguntas (*golden set*) nem avaliação a cada build.
+- As execuções do RAG ficam **em memória** (as 200 mais recentes): reiniciar o `agent-service` apaga o histórico. Foi decisão consciente — elas guardam a pergunta e a resposta do colaborador.
+- O limiar de 70% mostrado na tela é **didático**, para leitura do gráfico; não é uma meta acordada com a área de negócio.
+- Métrica do RAGAS tem variação entre execuções: o mesmo par pergunta/resposta pode dar notas um pouco diferentes, porque o juiz é um LLM.
+
 **Operação**
 - Tudo roda em uma máquina, com `ddl-auto=update` em vez de migrações versionadas (Flyway/Liquibase).
 - Uma instância de cada serviço: o cache de recomendação é por instância.
 - Sem observabilidade além de logs e `X-Correlation-Id` (sem métricas nem tracing distribuído).
-- O modo `stub` é o padrão; para demonstrar LLM de verdade é preciso chave no `.env`.
+- O modo `stub` é o padrão; para demonstrar LLM de verdade (e qualquer métrica do RAGAS) é preciso chave no `.env`.
+- São 9 contêineres no `up` padrão; o `avaliacao-service` é o que mais demora para construir, por causa das dependências do RAGAS.
 
 ## Considerações finais
 
 O que a AF mostrou na prática: **a arquitetura não é escolhida por moda, e sim pelo requisito não funcional que dói**. O mesmo sistema ficou monólito modular onde o problema era organização de regra de negócio (B1) e ganhou serviços separados onde o problema era stack diferente, risco de indisponibilidade e ritmo de evolução próprio (AF). O RNF02 forçou fila, o RNF01 forçou timeout e resposta degradada, o RNF03 forçou aprovação humana e identidade ponta a ponta, o RNF04 forçou portas e adapters, e o RNF05 forçou um sistema que funciona sem LLM.
 
+O RF06 acrescentou uma lição que não estava no plano inicial: **sistema com IA precisa de uma forma de medir se a resposta presta**. Medir obriga a guardar a evidência (pergunta, trechos recuperados, resposta) e a aceitar que a medição custa dinheiro — por isso ela ficou sob demanda, fora do caminho do usuário, e nunca inventa um número quando não mediu.
+
 A decisão de que **todo caminho de IA degrada em vez de falhar** (`INDISPONIVEL`, `RAG_SEM_LLM`, `PENDENTE`) foi a que mais mudou o código: sem ela, qualquer lentidão do modelo derrubaria o cadastro, que é a função mais básica da plataforma.
 
-Próximos passos naturais: migrações versionadas, propostas e auditoria no banco, *publisher confirms* com outbox, embeddings no RAG e observabilidade com métricas e tracing.
+Próximos passos naturais: migrações versionadas, propostas e auditoria no banco, *publisher confirms* com outbox, embeddings no RAG, um *golden set* avaliado pelo RAGAS a cada mudança do corpus e observabilidade com métricas e tracing.
 
 ---
 

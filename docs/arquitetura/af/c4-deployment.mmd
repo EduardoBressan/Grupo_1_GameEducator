@@ -9,13 +9,15 @@ flowchart TB
             cCore["gameeducator-core<br/>JRE 21 (Spring Boot)<br/>interno 8081<br/>limite 640 MB"]
             cAgent["gameeducator-agent<br/>JRE 21 (Spring AI)<br/>interno 8083<br/>limite 512 MB"]
             cIa["gameeducator-ia<br/>python:3.12-slim (uvicorn, 2 workers)<br/>interno 8000<br/>limite 512 MB"]
+            cAval["gameeducator-avaliacao<br/>python:3.12-slim (FastAPI + RAGAS)<br/>interno 8000<br/>limite 768 MB"]
             cWorker["gameeducator-ml-worker<br/>mesma imagem do ia-service<br/>comando: python -m app.worker<br/>limite 384 MB"]
             cRabbit["gameeducator-rabbitmq<br/>rabbitmq:3.13-management<br/>publica 15672 (painel)<br/>limite 384 MB"]
             cPg["gameeducator-postgres<br/>postgres:16<br/>interno 5432<br/>limite 384 MB"]
             vPg[("volume postgres_data")]
             vMl[("volume ml_models")]
+            vAval[("volume avaliacao_dados")]
         end
-        env["arquivo .env (nao versionado)<br/>LLM_MODE, OPENAI_API_KEY,<br/>JWT_SECRET, LLM_MAX_TOKENS"]
+        env["arquivo .env (nao versionado)<br/>LLM_MODE, OPENAI_API_KEY, JWT_SECRET,<br/>LLM_MAX_TOKENS, RAGAS_JUDGE_MODEL"]
         perfis["perfis opcionais:<br/>--profile tools -> pgadmin (5050)<br/>--profile loadtest -> k6 (RNF01)"]
     end
 
@@ -27,15 +29,18 @@ flowchart TB
     cFront --> cGw
     cGw --> cCore & cAgent
     cCore --> cPg & cIa & cRabbit
-    cAgent --> cIa & cCore
+    cAgent --> cIa & cCore & cAval
     cWorker --> cRabbit
     cPg --- vPg
     cIa --- vMl
+    cAval --- vAval
     cWorker --- vMl
     env -.->|"variaveis de ambiente"| cAgent
     env -.-> cGw
     env -.-> cCore
+    env -.-> cAval
     cAgent -.->|"HTTPS, so com LLM_MODE=openai"| llm
+    cAval -.->|"HTTPS: LLM juiz do RAGAS,<br/>so com OPENAI_API_KEY"| llm
 
     classDef disp fill:#0d9488,stroke:#0f766e,color:#fff
     classDef cont fill:#2563eb,stroke:#1e40af,color:#fff
@@ -43,7 +48,7 @@ flowchart TB
     classDef externo fill:#64748b,stroke:#475569,color:#fff
     classDef nota fill:#fdf1de,stroke:#d97706,color:#0b1220
     class navegador disp
-    class cFront,cGw,cCore,cAgent,cIa,cWorker cont
-    class cRabbit,cPg,vPg,vMl infra
+    class cFront,cGw,cCore,cAgent,cIa,cAval,cWorker cont
+    class cRabbit,cPg,vPg,vMl,vAval infra
     class llm externo
     class env,perfis nota
