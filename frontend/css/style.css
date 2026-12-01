@@ -59,3 +59,11 @@ input, select, textarea { display: block; width: 100%; margin-top: 4px; padding:
 .msg { margin: 6px 0; padding: 8px 11px; border-radius: 10px; max-width: 85%; white-space: pre-wrap; }
 .msg.usuario { background: var(--teal-soft); margin-left: auto; }
 .msg.agente { background: #fff; border: 1px solid var(--border); }
+
+/* Pacote C: resposta do assistente e fontes citadas. */
+.texto-ia { white-space: pre-wrap; font-family: inherit; background: var(--paper); padding: 12px 14px;
+            border-radius: 9px; margin: 8px 0; line-height: 1.5; }
+.fontes { margin: 4px 0 0 18px; }
+.fontes li { margin-bottom: 6px; }
+.fontes blockquote { margin: 6px 0 0; padding: 8px 12px; border-left: 3px solid var(--border);
+                     color: var(--text-soft); font-size: 13px; }
