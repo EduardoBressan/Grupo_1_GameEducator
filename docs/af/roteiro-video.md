@@ -9,16 +9,20 @@ painel do RabbitMQ em http://localhost:15672 e o README aberto numa aba.
 | # | Bloco (ordem obrigatória) | Quem fala | Tempo | O que mostrar na tela |
 |---|---|---|---|---|
 | a | Apresentação do grupo | Luiza (tech lead) | 1:00 | câmeras de todos; nome de cada integrante e quais requisitos fez |
-| b | Problema e requisitos | Luiza | 2:00 | seção "Problema" do README: RF01–RF05 e RNF01–RNF05, e a tabela de divisão |
+| b | Problema e requisitos | Luiza | 2:00 | seção "Problema" do README: RF01–RF06 e RNF01–RNF05, e a tabela de divisão |
 | c | C4 do README | Luiza | 3:00 | os 4 diagramas do README, nesta ordem: contexto → container → componentes → implantação |
-| d | Serviços e módulos | Eduardo | 2:00 | tabela de serviços; `docker compose ps` com os 8 containers no ar |
+| d | Serviços e módulos | Eduardo | 2:00 | tabela de serviços; `docker compose ps` com os 9 containers no ar |
 | e | **Microsserviços e gateway** (obrigatório) | Felipe | 2:30 | o Gateway como única porta; `curl` sem token → 401; com token → 200; explicar a arquitetura híbrida |
 | f | Hexagonal / clean architecture | João | 2:30 | a estrutura `ModuloApi` / `ModuloService` / portas / adapters e um teste de fronteira falhando de propósito (ou o código dele) |
-| g | Comunicação síncrona × assíncrona, justificada | Eduardo e Luiza | 3:00 | tabela REST × RabbitMQ; demo: classificação (REST, resposta na hora) e treinamento (202 + fila no painel) |
+| g | Comunicação síncrona × assíncrona, justificada | Eduardo e Luiza | 3:00 | tabela REST × RabbitMQ; demo: classificação (REST, resposta na hora), treinamento (202 + fila no painel) e avaliação RAGAS (202 + consulta depois) |
 | h | Limitações | Felipe e João | 2:30 | seção "Limitações conhecidas" do README, falando as principais em voz alta |
 | i | Considerações finais | todos | 1:30 | o que aprenderam: a arquitetura sai do RNF que dói |
 
 **Sobra ~1 min de folga.** Se o tempo apertar, encurte o bloco (d).
+
+> **RF06 (RAGAS)** entra dentro do bloco (g), junto com a demonstração 5 abaixo: é o terceiro estilo de
+> comunicação do sistema (REST que devolve `202` e resultado consultado depois) e a resposta para
+> "como vocês sabem que a resposta da IA presta?".
 
 ## Demonstrações ao vivo (encaixar nos blocos g e h)
 
@@ -33,6 +37,12 @@ painel do RabbitMQ em http://localhost:15672 e o README aberto numa aba.
    Mostrar que a matrícula **ainda não existe**, clicar em Autorizar, mostrar criada.
    Depois `scripts\teste-rnf03.ps1` (o Bruno tentando aprovar a proposta da Ana → 404) e a tela de auditoria com e-mails mascarados.
 
+5. **RF06 (RAGAS)** — aba "Qualidade do RAG (RAGAS)": a execução da demonstração 3 aparece lá com a
+   pergunta, os trechos e a resposta. Clicar em **Avaliar com RAGAS**:
+   - **sem chave no `.env`**: a tela diz que falta a `OPENAI_API_KEY` — mostrar que **não aparece nota zero**;
+   - **com chave**: mostrar as barras de fidelidade e relevância e o limiar de 70%;
+   - escrever a **resposta de referência** e avaliar de novo: aparecem precisão e recall de contexto.
+
 ## Frases que não podem faltar
 
 - "A arquitetura é **híbrida de propósito**: monólito modular para o negócio, microsserviços para a IA."
@@ -40,3 +50,5 @@ painel do RabbitMQ em http://localhost:15672 e o README aberto numa aba.
 - "Todo caminho de IA **degrada em vez de falhar**: o cadastro nunca cai por causa do modelo."
 - "O agente **propõe**; quem autoriza é o usuário. A execução usa o token dele, e o Core reavalia a permissão."
 - "O sistema sobe **sem chave de API**, em modo `stub`, com o mesmo fluxo de RAG e de agentes."
+- "A qualidade do RAG é **medida com RAGAS**, não achada: fidelidade, relevância e, com resposta de referência, precisão e recall de contexto."
+- "Quando não dá para medir, o sistema **diz que não mediu** — nunca mostra zero no lugar de uma métrica que não foi calculada."

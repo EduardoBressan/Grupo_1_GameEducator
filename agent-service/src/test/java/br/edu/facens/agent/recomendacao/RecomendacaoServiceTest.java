@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import br.edu.facens.agent.avaliacao.ExecucaoRag;
+import br.edu.facens.agent.avaliacao.RegistroDeExecucoes;
 import br.edu.facens.agent.seguranca.Sessao;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -39,6 +41,7 @@ class RecomendacaoServiceTest {
     private Optional<PerfilDoColaborador> perfil = Optional.of(
             new PerfilDoColaborador(7L, List.of("Estruturas de Dados"), List.of("Testes Automatizados")));
     private Instant relogioAtual = AGORA;
+    private final RegistroEmLista registro = new RegistroEmLista();
     private RecomendacaoService servico;
 
     @BeforeEach
@@ -80,7 +83,7 @@ class RecomendacaoServiceTest {
                 return relogioAtual;
             }
         };
-        return new RecomendacaoService(busca, geracao, (id, token) -> perfil, relogio, ttlSegundos);
+        return new RecomendacaoService(busca, geracao, (id, token) -> perfil, registro, relogio, ttlSegundos);
     }
 
     @Test
@@ -261,5 +264,109 @@ class RecomendacaoServiceTest {
             de += agulha.length();
         }
         return total;
+    }
+
+    @Test
+    @DisplayName("RF06: a execucao fica registrada com a pergunta, os trechos e a resposta, para o RAGAS avaliar")
+    void registraAExecucaoParaAvaliacao() {
+        servico.recomendar(ANA, null, "quero aprender devops");
+
+        assertEquals(1, registro.registradas.size());
+        ExecucaoRag execucao = registro.registradas.get(0);
+        assertEquals("ana@empresa.com", execucao.emailDoUsuario());
+        assertEquals(7L, execucao.alunoId());
+        assertEquals("quero aprender devops", execucao.pergunta());
+        assertEquals("Recomendo DevOps Essencial [1].", execucao.resposta());
+        assertEquals("RAG_LLM", execucao.origem());
+        assertEquals(2, execucao.contextos().size());
+        assertTrue(execucao.contextos().get(0).contains("Curso DevOps Essencial"));
+        assertTrue(execucao.avaliavel());
+    }
+
+    @Test
+    @DisplayName("RF06: resposta vinda do cache nao e registrada de novo")
+    void cacheNaoDuplicaORegistro() {
+        servico.recomendar(ANA, null, "devops");
+        servico.recomendar(ANA, null, "devops");
+
+        assertEquals(1, registro.registradas.size());
+    }
+
+    @Test
+    @DisplayName("RF06: sem documento recuperado nao ha o que avaliar, entao nada e registrado")
+    void semDocumentoNaoRegistra() {
+        resultadoDaBusca = List.of();
+        servico.recomendar(ANA, null, "assunto fora dos documentos");
+
+        buscaFora = true;
+        servico.recomendar(ANA, null, "outro assunto qualquer");
+
+        assertEquals(List.of(), registro.registradas);
+    }
+
+    @Test
+    @DisplayName("RF06: a recomendacao degradada (sem LLM) tambem e registrada, com os trechos recuperados")
+    void registraTambemSemLlm() {
+        geracaoFora = true;
+
+        Recomendacao r = servico.recomendar(ANA, null, "quero aprender devops");
+
+        assertEquals(Recomendacao.Origem.RAG_SEM_LLM, r.origem());
+        assertEquals(1, registro.registradas.size());
+        assertEquals("RAG_SEM_LLM", registro.registradas.get(0).origem());
+    }
+
+    @Test
+    @DisplayName("RF06: falha ao registrar nao pode quebrar a recomendacao do usuario")
+    void falhaNoRegistroNaoDerrubaARecomendacao() {
+        registro.quebrado = true;
+
+        Recomendacao r = servico.recomendar(ANA, null, "quero aprender devops");
+
+        assertEquals(Recomendacao.Origem.RAG_LLM, r.origem());
+        assertEquals("Recomendo DevOps Essencial [1].", r.texto());
+    }
+
+    // RF06: fake da porta de registro das execucoes do RAG.
+    private static class RegistroEmLista implements RegistroDeExecucoes {
+
+        private final List<ExecucaoRag> registradas = new ArrayList<>();
+        private boolean quebrado;
+
+        @Override
+        public ExecucaoRag registrar(String emailDoUsuario, Long alunoId, String pergunta, List<String> contextos,
+                                     String resposta, String origem) {
+            if (quebrado) {
+                throw new IllegalStateException("registro fora do ar");
+            }
+            ExecucaoRag execucao = new ExecucaoRag("exec-" + (registradas.size() + 1), emailDoUsuario, alunoId,
+                    pergunta, contextos, resposta, origem, AGORA);
+            registradas.add(execucao);
+            return execucao;
+        }
+
+        @Override
+        public Optional<ExecucaoRag> buscar(String execucaoId) {
+            return registradas.stream().filter(e -> e.id().equals(execucaoId)).findFirst();
+        }
+
+        @Override
+        public List<ExecucaoRag> doUsuario(String emailDoUsuario) {
+            return registradas.stream().filter(e -> e.emailDoUsuario().equals(emailDoUsuario)).toList();
+        }
+
+        @Override
+        public List<ExecucaoRag> todas() {
+            return List.copyOf(registradas);
+        }
+
+        @Override
+        public void vincularAvaliacao(String avaliacaoId, String execucaoId) {
+        }
+
+        @Override
+        public Optional<ExecucaoRag> execucaoDaAvaliacao(String avaliacaoId) {
+            return Optional.empty();
+        }
     }
 }

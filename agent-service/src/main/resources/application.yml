@@ -8,7 +8,12 @@ spring:
     openai:
       # Sem chave, o servico sobe em modo "stub" (LLM_MODE=stub): respostas deterministicas, sem chamar a OpenAI.
       api-key: ${OPENAI_API_KEY:placeholder}
+      # Qualquer API compativel com a da OpenAI. Padrao: a propria OpenAI.
+      # Gemini: OPENAI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
+      #         e OPENAI_COMPLETIONS_PATH=/chat/completions (ver .env.example).
+      base-url: ${OPENAI_BASE_URL:https://api.openai.com}
       chat:
+        completions-path: ${OPENAI_COMPLETIONS_PATH:/v1/chat/completions}
         options:
           model: ${OPENAI_MODEL:gpt-4o-mini}
           temperature: 0.2
@@ -25,10 +30,21 @@ management:
 llm:
   mode: ${LLM_MODE:stub}
 
+# Quem decide as acoes do agente: "llm" segue o llm.mode; "deterministico" usa o planejador sem LLM
+# (mesmo fluxo de proposta e autorizacao) mesmo com LLM_MODE=openai.
+agente:
+  planejador: ${AGENTE_PLANEJADOR:llm}
+
 # ia-service (FastAPI): busca RAG. Timeout curto: se estiver fora, a recomendacao degrada em vez de travar.
 ia:
   base-url: ${IA_BASE_URL:http://localhost:8000}
   timeout-ms: ${IA_TIMEOUT_MS:2000}
+
+# avaliacao-service (FastAPI + RAGAS): mede a qualidade das respostas do RAG (RF06).
+# Avaliacao e assincrona: aqui so se inicia e se consulta, nunca se espera a nota.
+avaliacao:
+  base-url: ${AVALIACAO_BASE_URL:http://localhost:8002}
+  timeout-ms: ${AVALIACAO_TIMEOUT_MS:5000}
 
 # Core: o agente executa as acoes aprovadas la, com o token do proprio usuario.
 core:

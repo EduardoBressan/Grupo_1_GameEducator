@@ -4,7 +4,7 @@ import br.edu.facens.agent.agente.Ferramentas;
 import br.edu.facens.agent.agente.PlanejadorPort;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.stereotype.Component;
 
 import java.util.concurrent.CompletableFuture;
@@ -12,9 +12,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 // RF04: o agente de verdade. O modelo decide quais ferramentas chamar (tool calling do Spring AI).
-// So existe com LLM_MODE=openai.
+// So existe com LLM_MODE=openai, a menos que AGENTE_PLANEJADOR=deterministico force o planejador sem LLM
+// (ex.: o provedor nao aceita tool calling; o resto do sistema continua usando o LLM).
 @Component
-@ConditionalOnProperty(name = "llm.mode", havingValue = "openai")
+@ConditionalOnExpression("'${llm.mode:stub}' == 'openai' and '${agente.planejador:llm}' != 'deterministico'")
 public class PlanejadorSpringAi implements PlanejadorPort {
 
     private final ChatClient chat;

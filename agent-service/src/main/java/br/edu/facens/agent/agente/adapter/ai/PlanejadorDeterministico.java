@@ -2,7 +2,7 @@ package br.edu.facens.agent.agente.adapter.ai;
 
 import br.edu.facens.agent.agente.Ferramentas;
 import br.edu.facens.agent.agente.PlanejadorPort;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.stereotype.Component;
 
 import java.util.Locale;
@@ -12,8 +12,9 @@ import java.util.regex.Pattern;
 // RF04/RNF05: agente SEM LLM (modo padrao). Decide a ferramenta por palavras-chave, chamando exatamente as
 // mesmas ferramentas do dominio: o fluxo de proposta e autorizacao e identico ao do modo com LLM.
 // Existe para o docker compose funcionar sem chave e para os testes nao dependerem de rede.
+// Tambem e usado com LLM_MODE=openai quando AGENTE_PLANEJADOR=deterministico (complemento exato do PlanejadorSpringAi).
 @Component
-@ConditionalOnProperty(name = "llm.mode", havingValue = "stub", matchIfMissing = true)
+@ConditionalOnExpression("'${llm.mode:stub}' != 'openai' or '${agente.planejador:llm}' == 'deterministico'")
 public class PlanejadorDeterministico implements PlanejadorPort {
 
     private static final Pattern ID_DE_CURSO = Pattern.compile("(?:curso|id)\\D{0,12}(\\d{1,6})");

@@ -10,6 +10,11 @@ flowchart TB
             recPortas["Portas: DocumentSearchPort,<br/>AiGenerationPort, PerfilPort"]
             recAdapt["Adapters: DocumentSearchHttp,<br/>GeracaoStub | GeracaoSpringAi, PerfilCoreHttp"]
         end
+        subgraph modAval["Modulo avaliacao (hexagonal)"]
+            avApi["AvaliacaoApi / AvaliacaoService<br/>ExecucaoRag, ResultadoDaAvaliacao<br/><i>RF06</i>"]
+            avPortas["Portas: RegistroDeExecucoes,<br/>AvaliadorRagPort"]
+            avAdapt["Adapters: AvaliadorRagHttp,<br/>RegistroDeExecucoesEmMemoria"]
+        end
         subgraph modAg["Modulo agente (hexagonal)"]
             agApi["AgenteApi / AgenteService<br/>PropostaDeAcao, Mascara, PromptAgente"]
             agPortas["Portas: Ferramentas, PlanejadorPort,<br/>ConsultasNoCorePort, AcoesNoCorePort,<br/>RepositorioDePropostas, AuditoriaPort"]
@@ -25,18 +30,29 @@ flowchart TB
         modelo[("volume ml_models<br/>competencia.joblib")]
     end
 
+    subgraph avalsvc["avaliacao-service - FastAPI + RAGAS (porta 8000, rede interna)"]
+        rotaExp["/experiments/run e /experiments/{id}<br/>app/main.py<br/><i>RF06</i>"]
+        runner["app/ragas_runner.py<br/>faithfulness, answer_relevancy,<br/>context_precision, context_recall"]
+        expDados[("volume avaliacao_dados<br/>um JSON por avaliacao")]
+    end
+
     worker["ml-worker<br/>app/worker.py<br/><i>RF05/RNF02</i>"]
     fila[("RabbitMQ")]
     llm["Provedor de LLM"]
 
-    gateway --> seg --> recApi & agApi
+    gateway --> seg --> recApi & agApi & avApi
     recApi --- recPortas --- recAdapt
     agApi --- agPortas --- agAdapt
+    avApi --- avPortas --- avAdapt
+    recApi -->|"registra a evidencia da execucao"| avPortas
     recAdapt -->|"GET /rag/search"| rotaRag
     recAdapt -->|"GET /api/matriculas/aluno/{id}<br/>com o token do usuario"| core
     recAdapt -.->|"so com LLM_MODE=openai"| llm
     agAdapt -->|"consulta e executa acoes aprovadas<br/>com o token do usuario"| core
     agAdapt -.->|"tool calling, so com LLM_MODE=openai"| llm
+    avAdapt -->|"POST /experiments/run<br/>GET /experiments/{id}"| rotaExp
+    rotaExp --> runner --> expDados
+    runner -.->|"LLM juiz, so com OPENAI_API_KEY"| llm
     core -->|"POST /classificar"| rotaClass
     rotaRag --> docs
     rotaClass --> modelo
@@ -48,6 +64,6 @@ flowchart TB
     classDef infra fill:#7c3aed,stroke:#5b21b6,color:#fff
     classDef externo fill:#64748b,stroke:#475569,color:#fff
     class gateway,core,worker cont
-    class fila,docs,modelo infra
+    class fila,docs,modelo,expDados infra
     class llm externo
-    class seg,recApi,recPortas,recAdapt,agApi,agPortas,agAdapt,rotaClass,rotaRag,rotaRec comp
+    class seg,recApi,recPortas,recAdapt,agApi,agPortas,agAdapt,avApi,avPortas,avAdapt,rotaClass,rotaRag,rotaRec,rotaExp,runner comp

@@ -71,6 +71,20 @@ input, select, textarea { display: block; width: 100%; margin-top: 4px; padding:
 /* Pacote D: conversa com o agente e propostas de acao. */
 .conversa { margin-bottom: 12px; }
 .conversa p { margin: 0 0 10px; }
+/* O texto do agente e um span: em bloco, as linhas da resposta nao se sobrepoem. */
+.conversa .texto-ia { display: block; }
 .fala-eu { color: var(--text-soft); }
 .proposta { border: 1px solid var(--amber); background: var(--amber-soft); border-radius: 9px;
             padding: 12px 14px; margin-bottom: 10px; }
+
+/* RF06: avaliacao da qualidade do RAG com RAGAS. */
+.execucao { border: 1px solid var(--border); background: var(--card); border-radius: 9px;
+            padding: 12px 14px; margin-bottom: 10px; }
+.metrica { border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px; margin-bottom: 8px; }
+.metrica p { margin: 4px 0 0; }
+.barra { position: relative; background: var(--border); border-radius: 8px; height: 18px;
+         overflow: hidden; margin-top: 6px; }
+.barra-valor { height: 100%; border-radius: 8px; transition: width .4s ease; }
+.barra-boa { background: var(--teal); }
+.barra-baixa { background: var(--amber); }
+.barra-limiar { position: absolute; left: 70%; top: 0; height: 100%; border-left: 2px dashed var(--ink); }
