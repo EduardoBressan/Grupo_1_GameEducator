@@ -12,7 +12,7 @@ COPY app ./app
 COPY data ./data
 
 # Pacote A (RF02): treina o modelo inicial no build, para a API subir ja com modelo pronto.
-# (linha adicionada pelo Pacote A: RUN python -m app.classificacao.treino)
+RUN python -m app.classificacao.treino
 
 EXPOSE 8000
 
