@@ -1,0 +1,45 @@
+server:
+  port: 8083
+
+spring:
+  application:
+    name: gameeducator-agent-service
+  ai:
+    openai:
+      # Sem chave, o servico sobe em modo "stub" (LLM_MODE=stub): respostas deterministicas, sem chamar a OpenAI.
+      api-key: ${OPENAI_API_KEY:placeholder}
+      chat:
+        options:
+          model: ${OPENAI_MODEL:gpt-4o-mini}
+          temperature: 0.2
+          # RNF05: limite de tokens por resposta, para o custo ficar previsivel.
+          max-tokens: ${LLM_MAX_TOKENS:400}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+# stub = sem LLM (padrao, funciona sem chave); openai = Spring AI chamando a OpenAI.
+llm:
+  mode: ${LLM_MODE:stub}
+
+# ia-service (FastAPI): busca RAG. Timeout curto: se estiver fora, a recomendacao degrada em vez de travar.
+ia:
+  base-url: ${IA_BASE_URL:http://localhost:8000}
+  timeout-ms: ${IA_TIMEOUT_MS:2000}
+
+# Core: o agente executa as acoes aprovadas la, com o token do proprio usuario.
+core:
+  base-url: ${CORE_URL:http://localhost:8081}
+  timeout-ms: ${CORE_TIMEOUT_MS:3000}
+
+# RNF05: cache das respostas de recomendacao (evita pagar o LLM duas vezes pelo mesmo pedido).
+cache:
+  recomendacao-ttl-segundos: ${CACHE_TTL_SEGUNDOS:300}
+
+seguranca:
+  jwt:
+    secret: ${JWT_SECRET:troque-este-segredo-de-pelo-menos-32-caracteres-aaaa}
+    obrigatorio: ${JWT_OBRIGATORIO:true}

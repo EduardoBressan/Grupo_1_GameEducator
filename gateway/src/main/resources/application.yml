@@ -1,0 +1,41 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: gameeducator-gateway
+  cloud:
+    gateway:
+      # CORS aberto so para desenvolvimento: o front em producao fala com o Gateway pelo mesmo host (nginx).
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowedOriginPatterns: "*"
+            allowedMethods: "*"
+            allowedHeaders: "*"
+      routes:
+        # Servico de IA generativa (Spring AI): recomendacao RAG e agente.
+        - id: agent-service
+          uri: ${AGENT_URL:http://localhost:8083}
+          predicates:
+            - Path=/api/v1/agente/**,/api/v1/recomendacoes/**
+        # Todo o resto da API fica no Core (monolito modular).
+        - id: core
+          uri: ${CORE_URL:http://localhost:8081}
+          predicates:
+            - Path=/api/**,/swagger-ui.html,/swagger-ui/**,/v3/api-docs/**
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+# Mesmo segredo do Core e do agent-service (HS256). Em producao viria de um cofre de segredos.
+seguranca:
+  jwt:
+    secret: ${JWT_SECRET:troque-este-segredo-de-pelo-menos-32-caracteres-aaaa}
