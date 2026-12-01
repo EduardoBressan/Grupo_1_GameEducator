@@ -118,6 +118,20 @@ class AcessoServiceTest {
     }
 
     @Test
+    @DisplayName("Treinar o modelo de ML (RF05) e acao de ADMIN; classificar a si mesmo e permitido")
+    void treinamentoEApenasDoAdmin() {
+        Sessao ana = new Sessao("ana@empresa.com", Papel.COLABORADOR, 7L);
+        Sessao admin = new Sessao("admin@empresa.com", Papel.ADMIN, null);
+
+        assertFalse(servico.autorizado(ana, "POST", "/api/v1/treinamentos"));
+        assertFalse(servico.autorizado(ana, "GET", "/api/v1/treinamentos"));
+        assertFalse(servico.autorizado(ana, "GET", "/api/v1/treinamentos/abc"));
+        assertTrue(servico.autorizado(admin, "POST", "/api/v1/treinamentos"));
+        assertTrue(servico.autorizado(ana, "POST", "/api/v1/colaboradores/7/classificacao"));
+        assertFalse(servico.autorizado(ana, "POST", "/api/v1/colaboradores/8/classificacao"));
+    }
+
+    @Test
     @DisplayName("Admin acessa tudo e sessao nula nao acessa nada")
     void adminEAnonimo() {
         Sessao admin = new Sessao("admin@empresa.com", Papel.ADMIN, null);

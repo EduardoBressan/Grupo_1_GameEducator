@@ -63,6 +63,7 @@ services:
       IA_BASE_URL: http://ia:8000
       IA_TIMEOUT_MS: "2000"
       SPRING_RABBITMQ_HOST: rabbitmq
+      RABBIT_HABILITADO: "true"
       JWT_SECRET: ${JWT_SECRET:-troque-este-segredo-de-pelo-menos-32-caracteres-aaaa}
       JWT_OBRIGATORIO: "true"
       DADOS_EXEMPLO: "true"
@@ -101,6 +102,7 @@ services:
     environment:
       MODEL_DIR: /models
       RABBIT_HOST: rabbitmq
+      WORKER_PERMITE_SIMULACAO: "true"   # so para a demonstracao de retentativas/DLQ no video
     volumes:
       - ml_models:/models
     mem_limit: 384m

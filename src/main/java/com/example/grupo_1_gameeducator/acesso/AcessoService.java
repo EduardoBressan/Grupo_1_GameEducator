@@ -76,10 +76,13 @@ class AcessoService implements AcessoApi {
         if (caminho.startsWith("/api/cursos")) {
             return "GET".equalsIgnoreCase(metodo); // colaborador consulta cursos, nao cadastra
         }
+        if (caminho.startsWith("/api/v1/treinamentos")) {
+            return false; // treinar o modelo de ML e acao administrativa (RF05)
+        }
         if (caminho.matches("^/api/matriculas/\\d+/concluir$")) {
             return false; // concluir matricula com nota e acao administrativa
         }
-        // Demais rotas autenticadas (matricular-se, treinamentos, agente): liberadas ao colaborador.
+        // Demais rotas autenticadas (matricular-se, classificacao propria, agente): liberadas ao colaborador.
         return true;
     }
 }
