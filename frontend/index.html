@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>GameEducator - Plataforma de Educacao Corporativa</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app" v-cloak>
+    <header class="topo">
+        <div class="marca">GameEducator <span>Educacao Corporativa com IA</span></div>
+        <div v-if="sessao" class="usuario">
+            <span>{{ sessao.email }} <em class="selo">{{ sessao.papel }}</em></span>
+            <button class="botao botao-claro" @click="sair">Sair</button>
+        </div>
+    </header>
+
+    <main v-if="!sessao" class="conteudo estreito">
+        <section class="cartao">
+            <h2>Entrar</h2>
+            <p class="ajuda">Acesso de exemplo: <code>admin@empresa.com</code> / <code>admin123</code> ou
+                <code>ana@empresa.com</code> / <code>ana123</code> (colaboradora).</p>
+            <form @submit.prevent="entrar">
+                <label>E-mail <input v-model="email" type="email" required autocomplete="username"></label>
+                <label>Senha <input v-model="senha" type="password" required autocomplete="current-password"></label>
+                <button class="botao" :disabled="carregando">Entrar</button>
+            </form>
+            <p v-if="erro" class="erro">{{ erro }}</p>
+        </section>
+    </main>
+
+    <main v-else class="conteudo">
+        <nav class="abas">
+            <button v-for="aba in abas" :key="aba.id" :class="{ ativa: aba.id === abaAtual }"
+                    @click="abaAtual = aba.id">{{ aba.titulo }}</button>
+        </nav>
+        <component :is="componenteAtual" :sessao="sessao"></component>
+    </main>
+</div>
+
+<script src="js/vue.global.prod.js"></script>
+<script src="js/api.js"></script>
+<script src="js/tab-cadastro.js"></script>
+<script src="js/tab-classificacao.js"></script>
+<script src="js/tab-treinamento.js"></script>
+<script src="js/tab-recomendacao.js"></script>
+<script src="js/tab-agente.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

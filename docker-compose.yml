@@ -1,15 +1,23 @@
+# AF - GameEducator: um unico comando sobe tudo:  docker compose up --build
+#
+# Entrada para o usuario: http://localhost:3000  (front)  e  http://localhost:8080  (Gateway/API + Swagger)
+# Painel do RabbitMQ:     http://localhost:15672 (guest/guest)
+#
+# Apenas frontend, gateway e o painel do RabbitMQ ficam expostos. Core, ia-service, agent-service,
+# ml-worker e o banco ficam so na rede interna (limites de implantacao do C4).
+#
+# Chave da OpenAI (opcional): copie .env.example para .env e preencha OPENAI_API_KEY e LLM_MODE=openai.
+# Sem chave, tudo sobe e funciona em modo stub (respostas deterministicas, sem chamar a OpenAI).
+
 services:
   postgres:
     image: postgres:16
     container_name: gameeducator-postgres
-    hostname: postgres
-    restart: always
+    restart: unless-stopped
     environment:
       POSTGRES_DB: gameeducator_db
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
-    ports:
-      - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -18,15 +26,141 @@ services:
       timeout: 5s
       retries: 10
       start_period: 15s
-    networks:
-      app_net:
-        aliases:
-          - postgres
+    mem_limit: 256m
+    networks: [app_net]
 
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    container_name: gameeducator-rabbitmq
+    restart: unless-stopped
+    ports:
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+    mem_limit: 384m
+    networks: [app_net]
+
+  # Core: monolito modular (Spring Boot). Cadastro, conquistas, competencias, treinamento e acesso.
+  core:
+    build: .
+    container_name: gameeducator-core
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: postgres
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/gameeducator_db
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: postgres
+      SERVER_PORT: "8081"
+      IA_BASE_URL: http://ia:8000
+      IA_TIMEOUT_MS: "2000"
+      SPRING_RABBITMQ_HOST: rabbitmq
+      JWT_SECRET: ${JWT_SECRET:-troque-este-segredo-de-pelo-menos-32-caracteres-aaaa}
+      JWT_OBRIGATORIO: "true"
+      DADOS_EXEMPLO: "true"
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=70"
+    mem_limit: 640m
+    networks: [app_net]
+
+  # ia-service: FastAPI (classificacao ML, busca RAG, recomendacao por regras). Container proprio (RNF04).
+  ia:
+    build: ./ia-service
+    container_name: gameeducator-ia
+    restart: unless-stopped
+    environment:
+      MODEL_DIR: /models
+      IA_ATRASO_SEGUNDOS: "0"
+    volumes:
+      - ml_models:/models
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    mem_limit: 512m
+    networks: [app_net]
+
+  # ml-worker: mesma imagem do ia-service, outro comando. Consome os treinamentos do RabbitMQ (RNF02).
+  ml-worker:
+    build: ./ia-service
+    container_name: gameeducator-ml-worker
+    restart: unless-stopped
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      MODEL_DIR: /models
+      RABBIT_HOST: rabbitmq
+    volumes:
+      - ml_models:/models
+    mem_limit: 384m
+    networks: [app_net]
+
+  # agent-service: Spring Boot + Spring AI. Recomendacao com RAG e agentes com aprovacao do usuario.
+  agent-service:
+    build: ./agent-service
+    container_name: gameeducator-agent
+    restart: unless-stopped
+    environment:
+      SERVER_PORT: "8083"
+      LLM_MODE: ${LLM_MODE:-stub}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-placeholder}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-400}
+      IA_BASE_URL: http://ia:8000
+      CORE_URL: http://core:8081
+      JWT_SECRET: ${JWT_SECRET:-troque-este-segredo-de-pelo-menos-32-caracteres-aaaa}
+      JWT_OBRIGATORIO: "true"
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=70"
+    mem_limit: 512m
+    networks: [app_net]
+
+  # Gateway: unica porta de entrada da API. Valida o JWT antes de qualquer servico.
+  gateway:
+    build: ./gateway
+    container_name: gameeducator-gateway
+    restart: unless-stopped
+    depends_on:
+      - core
+      - agent-service
+    environment:
+      CORE_URL: http://core:8081
+      AGENT_URL: http://agent-service:8083
+      JWT_SECRET: ${JWT_SECRET:-troque-este-segredo-de-pelo-menos-32-caracteres-aaaa}
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=70"
+    ports:
+      - "8080:8080"
+    mem_limit: 384m
+    networks: [app_net]
+
+  frontend:
+    build: ./frontend
+    container_name: gameeducator-frontend
+    restart: unless-stopped
+    depends_on:
+      - gateway
+    ports:
+      - "3000:80"
+    mem_limit: 64m
+    networks: [app_net]
+
+  # ---- Servicos opcionais (nao sobem com `docker compose up --build`) ----
+
+  # pgAdmin: docker compose --profile tools up -d pgadmin
   pgadmin:
     image: dpage/pgadmin4:9
     container_name: gameeducator-pgadmin
-    restart: always
+    profiles: ["tools"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -36,47 +170,25 @@ services:
       PGADMIN_CONFIG_SERVER_MODE: "False"
     ports:
       - "5050:80"
-    volumes:
-      - pgadmin_data:/var/lib/pgadmin
-    networks:
-      - app_net
+    networks: [app_net]
 
-  app:
-    build: .
-    container_name: gameeducator-api
-    restart: always
+  # Teste de carga do RNF01 (Pacote A): docker compose --profile loadtest run --rm k6
+  k6:
+    image: grafana/k6:0.54.0
+    profiles: ["loadtest"]
     depends_on:
-      postgres:
-        condition: service_healthy
+      - gateway
     environment:
-      SPRING_PROFILES_ACTIVE: postgres
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/gameeducator_db
-      SPRING_DATASOURCE_USERNAME: postgres
-      SPRING_DATASOURCE_PASSWORD: postgres
-      # Desafio 3 (ADR-003): servico de IA. Sem depends_on de proposito:
-      # o Core sobe e funciona mesmo com a IA fora do ar.
-      IA_BASE_URL: http://ia:8000
-      IA_TIMEOUT_MS: "2000"
-    ports:
-      - "8080:8080"
-    networks:
-      - app_net
-
-  # Desafio 3 (ADR-003): servico Python de IA (FastAPI), container proprio.
-  ia:
-    build: ./labs/desafio3-ia-fastapi
-    container_name: gameeducator-ia
-    restart: "no"
-    environment:
-      IA_ATRASO_SEGUNDOS: "0"
-    ports:
-      - "8000:8000"
-    networks:
-      - app_net
+      BASE_URL: http://gateway:8080
+    volumes:
+      - ./loadtest:/scripts
+      - ./docs/arquitetura/evidencias/af-rnf01:/resultados
+    command: ["run", "--summary-export=/resultados/resumo-k6.json", "/scripts/carga-classificacao.js"]
+    networks: [app_net]
 
 volumes:
   postgres_data:
-  pgadmin_data:
+  ml_models:
 
 networks:
   app_net:
