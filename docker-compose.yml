@@ -6,8 +6,9 @@
 # Apenas frontend, gateway e o painel do RabbitMQ ficam expostos. Core, ia-service, agent-service,
 # avaliacao-service, ml-worker e o banco ficam so na rede interna (limites de implantacao do C4).
 #
-# Chave da OpenAI (opcional): copie .env.example para .env e preencha OPENAI_API_KEY e LLM_MODE=openai.
-# Sem chave, tudo sobe e funciona em modo stub (respostas deterministicas, sem chamar a OpenAI).
+# Chave de LLM (opcional): copie .env.example para .env e preencha OPENAI_API_KEY e LLM_MODE=openai.
+# Funciona com a OpenAI ou com o Gemini (endpoint compativel; ver .env.example).
+# Sem chave, tudo sobe e funciona em modo stub (respostas deterministicas, sem chamar nenhum LLM).
 
 services:
   postgres:
@@ -110,7 +111,7 @@ services:
 
   # avaliacao-service: FastAPI + RAGAS. Mede a qualidade das respostas do RAG (RF06).
   # Container proprio: o RAGAS traz dependencias pesadas que nao podem entrar no ia-service (RNF01).
-  # Sobe sempre, mas so calcula metrica com OPENAI_API_KEY no .env; sem chave avisa em vez de inventar nota.
+  # Sobe sempre, mas so calcula metrica com OPENAI_API_KEY no .env (OpenAI ou Gemini); sem chave avisa em vez de inventar nota.
   avaliacao:
     build: ./avaliacao-service
     container_name: gameeducator-avaliacao
@@ -118,6 +119,7 @@ services:
     environment:
       AVALIACAO_DIR: /dados/experimentos
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
       RAGAS_JUDGE_MODEL: ${RAGAS_JUDGE_MODEL:-gpt-4o-mini}
       RAGAS_EMBEDDING_MODEL: ${RAGAS_EMBEDDING_MODEL:-text-embedding-3-small}
     volumes:
@@ -139,7 +141,10 @@ services:
     environment:
       SERVER_PORT: "8083"
       LLM_MODE: ${LLM_MODE:-stub}
+      AGENTE_PLANEJADOR: ${AGENTE_PLANEJADOR:-llm}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-placeholder}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com}
+      OPENAI_COMPLETIONS_PATH: ${OPENAI_COMPLETIONS_PATH:-/v1/chat/completions}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
       LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-400}
       IA_BASE_URL: http://ia:8000

@@ -42,6 +42,16 @@ class FronteiraAgenteTest {
     }
 
     @Test
+    @DisplayName("Os dois planejadores sao complementares: nunca existem os dois nem nenhum dos dois")
+    void planejadoresSaoComplementares() throws IOException {
+        String llm = Files.readString(MODULO.resolve("adapter/ai/PlanejadorSpringAi.java"));
+        String semLlm = Files.readString(MODULO.resolve("adapter/ai/PlanejadorDeterministico.java"));
+
+        assertTrue(llm.contains("'${llm.mode:stub}' == 'openai' and '${agente.planejador:llm}' != 'deterministico'"));
+        assertTrue(semLlm.contains("'${llm.mode:stub}' != 'openai' or '${agente.planejador:llm}' == 'deterministico'"));
+    }
+
+    @Test
     @DisplayName("Nenhuma ferramenta recebe identidade (sessao, e-mail, papel ou alunoId) por parametro")
     void ferramentasNaoRecebemIdentidade() {
         for (java.lang.reflect.Method metodo : Ferramentas.class.getDeclaredMethods()) {

@@ -39,7 +39,7 @@ Usuários de exemplo (criados automaticamente):
 | `bruno@empresa.com` | `bruno123` | COLABORADOR |
 | `carla@empresa.com` | `carla123` | COLABORADOR |
 
-**Sem chave de API o sistema sobe e funciona por completo**, em modo `stub`: o fluxo de RAG e de agentes é o mesmo, com texto determinístico em vez de LLM. Para usar LLM de verdade, preencha `OPENAI_API_KEY` e troque `LLM_MODE=openai` no `.env` e rode `docker compose up -d --force-recreate agent-service`. O `.env` **não é versionado** (está no `.gitignore`).
+**Sem chave de API o sistema sobe e funciona por completo**, em modo `stub`: o fluxo de RAG e de agentes é o mesmo, com texto determinístico em vez de LLM. Para usar LLM de verdade, preencha `OPENAI_API_KEY` e troque `LLM_MODE=openai` no `.env` e rode `docker compose up -d`. Serve a chave da OpenAI ou do **Gemini** (camada gratuita do Google AI Studio): o Gemini é acessado pelo endpoint compatível com a API da OpenAI, então basta preencher também `OPENAI_BASE_URL`, `OPENAI_COMPLETIONS_PATH` e os modelos, como mostra o fim do `.env.example`. O `.env` **não é versionado** (está no `.gitignore`).
 
 ## Problema
 
@@ -602,6 +602,8 @@ Em Linux ou macOS, os mesmos roteiros estão em `scripts/*.sh` (precisam de `cur
 
 **Avaliação da qualidade (RAGAS)**
 - O RAGAS usa um **LLM como juiz**: sem `OPENAI_API_KEY` nenhuma métrica é calculada, e a tela diz isso em vez de mostrar zero.
+- Com o Gemini 3, o Assistente (agente) precisa de `AGENTE_PLANEJADOR=deterministico`: os modelos 3 exigem a *thought signature* na chamada de ferramentas e o Spring AI 1.0.3 não a devolve (erro 400). O fluxo de proposta e autorização é o mesmo; só o planejador deixa de ser o LLM. Recomendação e RAGAS seguem usando o Gemini.
+- Com o Gemini, o juiz pede as respostas do `answer_relevancy` uma por chamada (os modelos novos do Gemini recusam várias respostas de uma vez), então essa métrica faz três chamadas em vez de uma; a camada gratuita tem limite de pedidos por minuto, e avaliações seguidas podem esbarrar nele.
 - Precisão e recall de contexto só são calculados quando alguém escreve a **resposta de referência**; sem ela, apenas fidelidade e relevância.
 - A avaliação é de **uma execução por vez**, pedida na tela. Não há conjunto fixo de perguntas (*golden set*) nem avaliação a cada build.
 - As execuções do RAG ficam **em memória** (as 200 mais recentes): reiniciar o `agent-service` apaga o histórico. Foi decisão consciente — elas guardam a pergunta e a resposta do colaborador.

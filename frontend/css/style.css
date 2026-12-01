@@ -71,6 +71,8 @@ input, select, textarea { display: block; width: 100%; margin-top: 4px; padding:
 /* Pacote D: conversa com o agente e propostas de acao. */
 .conversa { margin-bottom: 12px; }
 .conversa p { margin: 0 0 10px; }
+/* O texto do agente e um span: em bloco, as linhas da resposta nao se sobrepoem. */
+.conversa .texto-ia { display: block; }
 .fala-eu { color: var(--text-soft); }
 .proposta { border: 1px solid var(--amber); background: var(--amber-soft); border-radius: 9px;
             padding: 12px 14px; margin-bottom: 10px; }

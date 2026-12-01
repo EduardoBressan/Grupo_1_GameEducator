@@ -4,8 +4,12 @@ Isolado em um modulo proprio por dois motivos:
   - o `import` do ragas e caro e so acontece quando uma avaliacao e pedida de verdade;
   - os testes substituem `executar` e rodam sem instalar ragas, langchain e datasets.
 
-Honestidade das metricas (mesma regra da V5.3.2): nada e inventado. Sem chave da OpenAI
+Honestidade das metricas (mesma regra da V5.3.2): nada e inventado. Sem chave
 nenhuma metrica e calculada, e a avaliacao termina como falha explicando o motivo.
+
+Provedor do LLM juiz: qualquer API compativel com a da OpenAI. Sem OPENAI_BASE_URL usa a
+propria OpenAI; com OPENAI_BASE_URL apontando para o endpoint compativel do Gemini, usa o Gemini
+com a chave do Google AI Studio em OPENAI_API_KEY.
 """
 
 import os
@@ -45,7 +49,6 @@ def executar(pergunta: str, resposta: str, contextos: list, referencia: str = ""
     from ragas import evaluate
     from ragas.dataset_schema import EvaluationDataset
     from ragas.embeddings import LangchainEmbeddingsWrapper
-    from ragas.llms import LangchainLLMWrapper
     from ragas.metrics import answer_relevancy, context_precision, context_recall, faithfulness
 
     tem_referencia = bool(referencia and referencia.strip())
@@ -65,11 +68,18 @@ def executar(pergunta: str, resposta: str, contextos: list, referencia: str = ""
     if tem_referencia:
         registro["reference"] = referencia.strip()
 
-    juiz = LangchainLLMWrapper(
-        ChatOpenAI(model=os.getenv("RAGAS_JUDGE_MODEL", MODELO_JUIZ_PADRAO), temperature=0)
+    base_url = endereco_da_api()
+    juiz = criar_juiz(
+        ChatOpenAI(model=os.getenv("RAGAS_JUDGE_MODEL", MODELO_JUIZ_PADRAO), temperature=0,
+                   base_url=base_url),
+        uma_resposta_por_chamada=base_url is not None,
     )
     embeddings = LangchainEmbeddingsWrapper(
-        OpenAIEmbeddings(model=os.getenv("RAGAS_EMBEDDING_MODEL", MODELO_EMBEDDING_PADRAO))
+        OpenAIEmbeddings(model=os.getenv("RAGAS_EMBEDDING_MODEL", MODELO_EMBEDDING_PADRAO),
+                         base_url=base_url,
+                         # Fora da OpenAI o texto vai como texto: a divisao em tokens do tiktoken
+                         # manda listas de numeros, que o endpoint compativel do Gemini recusa.
+                         check_embedding_ctx_length=base_url is None)
     )
 
     resultado = evaluate(
@@ -83,6 +93,53 @@ def executar(pergunta: str, resposta: str, contextos: list, referencia: str = ""
 
     notas = resultado.scores[0] if resultado.scores else {}
     return {metrica.name: _nota(notas.get(metrica.name)) for metrica in metricas}
+
+
+def endereco_da_api():
+    """OPENAI_BASE_URL preenchida aponta para outra API compativel (ex.: Gemini); vazia, para a OpenAI."""
+    valor = os.getenv("OPENAI_BASE_URL", "").strip()
+    return valor or None
+
+
+def criar_juiz(llm, uma_resposta_por_chamada: bool):
+    """Embrulha o LLM juiz para o ragas.
+
+    O answer_relevancy pede varias respostas de uma vez (parametro n). A OpenAI aceita; os modelos
+    novos do Gemini recusam com erro 400. Fora da OpenAI as respostas sao pedidas uma por chamada,
+    mantendo a mesma temperatura que o ragas usaria, para a metrica continuar comparavel.
+    """
+    from ragas.llms import LangchainLLMWrapper
+
+    if not uma_resposta_por_chamada:
+        return LangchainLLMWrapper(llm)
+
+    class JuizUmaRespostaPorChamada(LangchainLLMWrapper):
+        def generate_text(self, prompt, n=1, temperature=None, stop=None, callbacks=None):
+            if n <= 1:
+                return super().generate_text(prompt, 1, temperature, stop, callbacks)
+            temperatura = self.get_temperature(n) if temperature is None else temperature
+            partes = [super(JuizUmaRespostaPorChamada, self).generate_text(
+                prompt, 1, temperatura, stop, callbacks) for _ in range(n)]
+            return _juntar(partes)
+
+        async def agenerate_text(self, prompt, n=1, temperature=None, stop=None, callbacks=None):
+            if n <= 1:
+                return await super().agenerate_text(prompt, 1, temperature, stop, callbacks)
+            temperatura = self.get_temperature(n) if temperature is None else temperature
+            partes = []
+            for _ in range(n):
+                partes.append(await super(JuizUmaRespostaPorChamada, self).agenerate_text(
+                    prompt, 1, temperatura, stop, callbacks))
+            return _juntar(partes)
+
+    return JuizUmaRespostaPorChamada(llm)
+
+
+def _juntar(partes):
+    """Junta n resultados de uma resposta cada no formato de um resultado com n respostas."""
+    resultado = partes[0]
+    resultado.generations = [[parte.generations[0][0] for parte in partes]]
+    return resultado
 
 
 def _nota(valor):

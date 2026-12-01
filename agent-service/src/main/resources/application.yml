@@ -8,7 +8,12 @@ spring:
     openai:
       # Sem chave, o servico sobe em modo "stub" (LLM_MODE=stub): respostas deterministicas, sem chamar a OpenAI.
       api-key: ${OPENAI_API_KEY:placeholder}
+      # Qualquer API compativel com a da OpenAI. Padrao: a propria OpenAI.
+      # Gemini: OPENAI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
+      #         e OPENAI_COMPLETIONS_PATH=/chat/completions (ver .env.example).
+      base-url: ${OPENAI_BASE_URL:https://api.openai.com}
       chat:
+        completions-path: ${OPENAI_COMPLETIONS_PATH:/v1/chat/completions}
         options:
           model: ${OPENAI_MODEL:gpt-4o-mini}
           temperature: 0.2
@@ -24,6 +29,11 @@ management:
 # stub = sem LLM (padrao, funciona sem chave); openai = Spring AI chamando a OpenAI.
 llm:
   mode: ${LLM_MODE:stub}
+
+# Quem decide as acoes do agente: "llm" segue o llm.mode; "deterministico" usa o planejador sem LLM
+# (mesmo fluxo de proposta e autorizacao) mesmo com LLM_MODE=openai.
+agente:
+  planejador: ${AGENTE_PLANEJADOR:llm}
 
 # ia-service (FastAPI): busca RAG. Timeout curto: se estiver fora, a recomendacao degrada em vez de travar.
 ia:

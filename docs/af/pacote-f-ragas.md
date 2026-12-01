@@ -78,6 +78,7 @@ Pela borda do GameEducator (Gateway), o que o front usa e:
 | Arquivo | Casos | O que garante |
 |---|---|---|
 | `avaliacao-service/tests/test_avaliacao.py` | 24 | contrato, metricas pedidas conforme a referencia, falha sem chave, nota invalida virando `None`, persistencia |
+| `avaliacao-service/tests/test_provedor.py` | 6 | escolha do provedor (OpenAI ou Gemini), uma resposta por chamada fora da OpenAI, embeddings enviados como texto |
 | `AvaliacaoServiceTest` | 16 | regra de dono (404 para os outros), limpeza da referencia, limite de tamanho, avaliador fora do ar |
 | `AvaliadorRagHttpTest` | 9 | corpo enviado no contrato da V5.3.2, leitura do resultado, nota invalida descartada, timeout |
 | `RegistroDeExecucoesEmMemoriaTest` | 7 | separacao por usuario, ordenacao, vinculo avaliacao-execucao, limite do historico |
@@ -91,6 +92,6 @@ que se verifica e o contrato e a honestidade do servico, nao a nota que o LLM da
 1. Aba **Recomendacao (RAG)**: peca uma recomendacao (gera a execucao).
 2. Aba **Qualidade do RAG (RAGAS)**: a execucao aparece com a pergunta, os trechos e a resposta.
 3. Sem chave: clique em avaliar e mostre a tela dizendo que falta `OPENAI_API_KEY` — **nenhuma nota inventada**.
-4. Com chave no `.env`: repita e mostre as barras de fidelidade e relevancia.
+4. Com chave no `.env` (OpenAI ou Gemini, ver o fim do `.env.example`): repita e mostre as barras de fidelidade e relevancia.
 5. Escreva uma resposta de referencia e avalie de novo: aparecem tambem precisao e recall de contexto.
 6. Entre com outro usuario e tente consultar a avaliacao alheia: **404**.

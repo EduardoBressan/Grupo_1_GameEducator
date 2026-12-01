@@ -46,8 +46,19 @@ class EmissorDeTokenJjwtTest {
         Sessao sessao = new Sessao("ana@empresa.com", Papel.COLABORADOR, 7L);
 
         assertTrue(emissor.ler(outro.emitir(sessao)).isEmpty());
-        assertTrue(emissor.ler(emissor.emitir(sessao) + "x").isEmpty());
+        assertTrue(emissor.ler(adulterado(emissor.emitir(sessao), 2)).isEmpty());
+        assertTrue(emissor.ler(adulterado(emissor.emitir(sessao), 1)).isEmpty());
         assertTrue(emissor.ler(expirado.emitir(sessao)).isEmpty());
         assertTrue(emissor.ler("nao-e-um-jwt").isEmpty());
+    }
+
+    // Troca o primeiro caractere da parte pedida do token (1 = conteudo, 2 = assinatura).
+    // Acrescentar um caractere no fim do token nao serve como adulteracao: o JJWT 0.12.6 continuou aceitando
+    // esse token. Trocar o primeiro caractere de uma parte muda os bytes dela, e a assinatura deixa de bater.
+    private static String adulterado(String token, int parte) {
+        String[] partes = token.split("\\.");
+        char primeiro = partes[parte].charAt(0);
+        partes[parte] = (primeiro == 'A' ? 'B' : 'A') + partes[parte].substring(1);
+        return String.join(".", partes);
     }
 }
